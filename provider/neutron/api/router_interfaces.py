@@ -336,8 +336,10 @@ class RouterInterfacesApi(NeutronApiBase):
                     router_id, lsp
                 )
         for lrp in lr.ports:
-            lsp_id = self.ovn_north.get_lsp(lrp=lrp).uuid
-            lsp = self.ovn_north.get_lsp(lsp_id=lsp_id)
+            lsp = self.ovn_north.get_lsp(lrp=lrp)
+            # The port id is the LSP name, as the gateway port stored in
+            # the router's external_ids, not the OVSDB row uuid.
+            lsp_id = lsp.name
             if lsp in network.ports:
                 deleted_lsp_id = lsp_id
                 self._delete_router_interface(

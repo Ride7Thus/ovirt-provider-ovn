@@ -59,20 +59,6 @@ To fix, either:
   (and take the network's only subnet when `subnet_id` is null), as Neutron
   does, and document it in the contract.
 
-## remove_router_interface by subnet_id answers 500
-
-`PUT /v2.0/routers/{id}/remove_router_interface` with `{"subnet_id": ...}`
-removes the interface and then fails with 500 "Object of type UUID is not
-JSON serializable". `_delete_router_interface_by_subnet()` in
-`provider/neutron/api/router_interfaces.py` sets `deleted_lsp_id` to
-`get_lsp(lrp=lrp).uuid` (the OVSDB row uuid, a `UUID` object) and returns it
-as `port_id`; the port id is the LSP name, as `_delete_router_interface_by_port()`
-returns. Clients see a failure although the change was made.
-
-To fix: keep `lsp.name` (a string) in `deleted_lsp_id`, compare
-`lsp_id == lr_gw_port` with the name as well, and add a test that serializes
-the result of a removal by subnet.
-
 ## A security group rule with remote_ip_prefix needs an explicit ethertype
 
 `POST /v2.0/security-group-rules` with `remote_ip_prefix` but without
