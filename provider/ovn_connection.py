@@ -20,6 +20,7 @@
 from __future__ import absolute_import
 
 import contextlib
+import threading
 
 import ovs.stream
 import ovsdbapp.backend.ovs_idl.connection
@@ -39,14 +40,15 @@ from ovirt_provider_config_common import ssl_cacert_file
 from ovirt_provider_config_common import ssl_cert_file
 
 _api_impl = None
+_api_impl_lock = threading.Lock()
 
 
 def connect():
     global _api_impl
-    if _api_impl:
+    with _api_impl_lock:
+        if not _api_impl:
+            _api_impl = _create_new_connection()
         return _api_impl
-    _api_impl = _create_new_connection()
-    return _api_impl
 
 
 def _create_new_connection():
@@ -73,6 +75,23 @@ def execute(command):
         raise BadRequestError(e)
     except RowNotFound as e:
         raise ElementNotFoundError(e)
+
+
+def execute_in_transaction(idl, commands):
+    """Commit the commands in one OVSDB transaction.
+
+    Errors are translated the same way as in execute(). Returns the result
+    of each command, in order.
+    """
+    try:
+        with idl.transaction(check_error=True, log_errors=False) as txn:
+            for command in commands:
+                txn.add(command)
+    except (ValueError, TypeError) as e:
+        raise BadRequestError(e)
+    except RowNotFound as e:
+        raise ElementNotFoundError(e)
+    return [command.result for command in commands]
 
 
 class OvnTransactionManager(OvnNbApiIdlImpl):

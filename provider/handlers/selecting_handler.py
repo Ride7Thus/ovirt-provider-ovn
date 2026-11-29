@@ -20,6 +20,7 @@ from __future__ import absolute_import
 
 import abc
 
+from handlers import GET
 from handlers.base_handler import BaseHandler
 from handlers.base_handler import PathNotFoundError
 from handlers.base_handler import MethodNotAllowedError
@@ -30,11 +31,14 @@ RESPONSE_VALUE_PARAMETER = '#PARAMETER'
 WILDCARD_KEY = '*'
 
 
-def rest(method, path, response_handlers):
+def rest(method, path, response_handlers, serialized=True):
     """
     Decorator for adding rest request handling methods.
     method -- rest method of the arriving request: GET/POST/DELETE/PUT
     path -- the path of the arriving request
+    serialized -- whether a modifying (non GET) request has to run alone, as
+        when the server handled one request at a time. Handlers that do their
+        own synchronization (security group rules batching) pass False.
 
     For example the function handling the following request:
     GET: http://<host>/../networks/<network_id>/other/<other_id>
@@ -135,6 +139,7 @@ def rest(method, path, response_handlers):
                 current_map = current_map[RESPONSE_VALUE_KEY]
                 assert method not in current_map, 'Duplicated REST path'
                 current_map[method] = funct
+                funct.serialized = serialized and method != GET
 
                 return funct
             i += 1

@@ -18,6 +18,8 @@
 #
 from __future__ import absolute_import
 
+import threading
+
 from auth import validate_token
 from auth import Forbidden
 from auth import TOKEN_HTTP_HEADER_FIELD_NAME
@@ -26,13 +28,24 @@ from handlers.neutron_responses import responses
 from neutron.neutron_api import NeutronApi
 
 
+# Requests are handled in parallel threads, but most modifying handlers do
+# read-modify-write on the northbound DB (picking MACs and IPs, updating
+# external_ids), which used to be safe because the server handled one
+# request at a time. Those requests still run one at a time.
+_write_lock = threading.RLock()
+
+
 class NeutronHandler(SelectingHandler):
     def call_response_handler(self, response_handler, content, parameters):
         if not validate_token(
             self.headers.get(TOKEN_HTTP_HEADER_FIELD_NAME, '')
         ):
             raise Forbidden()
-        return response_handler(NeutronApi(), content, parameters)
+        nb_db = NeutronApi()
+        if getattr(response_handler, 'serialized', True):
+            with _write_lock:
+                return response_handler(nb_db, content, parameters)
+        return response_handler(nb_db, content, parameters)
 
     @staticmethod
     def get_responses():

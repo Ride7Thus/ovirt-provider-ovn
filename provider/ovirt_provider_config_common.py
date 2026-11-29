@@ -80,6 +80,17 @@ from ovirt_provider_config import KEY_SSL_CIPHERS_STRING
 from ovirt_provider_config import KEY_SSL_KEY_FILE
 from ovirt_provider_config import KEY_URL_FILTER_EXCEPTION
 from ovirt_provider_config import KEY_VALIDATION_MAX_ALLOWED_MTU
+from ovirt_provider_config import CONFIG_SECTION_SECURITY_GROUPS
+from ovirt_provider_config import DEFAULT_AUTH_TOKEN_VALIDATION_CACHE
+from ovirt_provider_config import DEFAULT_SG_RULE_BATCHING
+from ovirt_provider_config import DEFAULT_SG_RULE_BATCH_MAX_SIZE
+from ovirt_provider_config import DEFAULT_SG_RULE_BATCH_MAX_WAIT_MS
+from ovirt_provider_config import DEFAULT_SG_RULE_BATCH_WINDOW_MS
+from ovirt_provider_config import KEY_AUTH_TOKEN_VALIDATION_CACHE
+from ovirt_provider_config import KEY_SG_RULE_BATCHING
+from ovirt_provider_config import KEY_SG_RULE_BATCH_MAX_SIZE
+from ovirt_provider_config import KEY_SG_RULE_BATCH_MAX_WAIT_MS
+from ovirt_provider_config import KEY_SG_RULE_BATCH_WINDOW_MS
 
 PROTOCOL_HTTP = 'http'
 PROTOCOL_HTTPS = 'https'
@@ -321,4 +332,44 @@ def url_filter_exception():
         CONFIG_SECTION_PROVIDER,
         KEY_URL_FILTER_EXCEPTION,
         DEFAULT_URL_FILTER_EXCEPTION,
+    )
+
+
+def auth_token_validation_cache_seconds():
+    return ovirt_provider_config.getint(
+        CONFIG_SECTION_AUTH,
+        KEY_AUTH_TOKEN_VALIDATION_CACHE,
+        DEFAULT_AUTH_TOKEN_VALIDATION_CACHE,
+    )
+
+
+def sg_rule_batching():
+    return ovirt_provider_config.getboolean(
+        CONFIG_SECTION_SECURITY_GROUPS,
+        KEY_SG_RULE_BATCHING,
+        DEFAULT_SG_RULE_BATCHING,
+    )
+
+
+def sg_rule_batch_window_ms():
+    return ovirt_provider_config.getint(
+        CONFIG_SECTION_SECURITY_GROUPS,
+        KEY_SG_RULE_BATCH_WINDOW_MS,
+        DEFAULT_SG_RULE_BATCH_WINDOW_MS,
+    )
+
+
+def sg_rule_batch_max_wait_ms():
+    return ovirt_provider_config.getint(
+        CONFIG_SECTION_SECURITY_GROUPS,
+        KEY_SG_RULE_BATCH_MAX_WAIT_MS,
+        DEFAULT_SG_RULE_BATCH_MAX_WAIT_MS,
+    )
+
+
+def sg_rule_batch_max_size():
+    return ovirt_provider_config.getint(
+        CONFIG_SECTION_SECURITY_GROUPS,
+        KEY_SG_RULE_BATCH_MAX_SIZE,
+        DEFAULT_SG_RULE_BATCH_MAX_SIZE,
     )

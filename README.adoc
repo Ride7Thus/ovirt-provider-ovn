@@ -209,6 +209,14 @@ auth-token-timeout:: Period in seconds until the token expires which will be
   The value `0` indicates that the token looks like it never expires. +
   _default:_ `360000`
 
+auth-token-validation-cache-seconds:: Period in seconds during which a
+  successful token validation by the auth-plugin is remembered, so that
+  parallel requests with the same token do not query the auth-plugin (and the
+  oVirt SSO) each time. Failed validations are never remembered. A token
+  revoked in oVirt is still accepted for up to this period. +
+  The value `0` validates every request. +
+  _default:_ `60`
+
 ### Section [OVIRT]
 This section provides information used by the ovirt authentication plugins.
 
@@ -260,6 +268,29 @@ ovirt-admin-group-attribute-name:: The AuthorizationByGroup plugin allows
 ovirt-admin-group-attribute-value:: The name of the group allowed to access the
   external network API. +
   _default:_ `NetAdmin`
+
+### Section [SECURITY GROUPS]
+Clients such as the Terraform openstack provider create and delete the rules of
+a security group with many parallel requests. The changes to the rules of one
+security group that arrive within a short window are applied in a single OVN
+transaction, with a single revision bump. Each request is answered only after
+that transaction committed, with its own result or error.
+
+sg-rule-batching:: Whether rule changes are batched. With `false` every request
+  is applied in its own transaction. +
+  _default:_ `true`
+
+sg-rule-batch-window-ms:: The batch is committed once no new change arrived
+  for this many milliseconds. A single request is delayed by this much. +
+  _default:_ `100`
+
+sg-rule-batch-max-wait-ms:: The longest time a batch waits for more changes,
+  in milliseconds, even when they keep coming. +
+  _default:_ `1000`
+
+sg-rule-batch-max-size:: A batch holding this many changes is committed
+  right away. +
+  _default:_ `200`
 
 ### Section [VALIDATION]
 This section configures data validation settings.

@@ -32,7 +32,7 @@ from handlers.base_handler import ElementNotFoundError
 import neutron.constants as neutron_constants
 from neutron.mappers.security_groups import SecurityGroupMapper
 
-from ovndb.db_set_command import DbSetCommand
+from ovndb.revision_command import BumpSecurityGroupRevisionCommand
 import ovndb.acls as acl_lib
 
 
@@ -97,22 +97,20 @@ class OvnSecurityGroupApi(object):
                 'Updating default security group not allowed.'
             )
         now = datetime.utcnow().isoformat()
-        external_ids = sec_group.external_ids
-
-        external_ids[SecurityGroupMapper.OVN_SECURITY_GROUP_UPDATE_TS] = now
-        external_ids[SecurityGroupMapper.OVN_SECURITY_GROUP_REV_NUMBER] = (
-            self.get_bumped_revision_number(sec_group)
-        )
-        external_ids[SecurityGroupMapper.OVN_SECURITY_GROUP_NAME] = name
+        external_ids = {
+            SecurityGroupMapper.OVN_SECURITY_GROUP_UPDATE_TS: now,
+            SecurityGroupMapper.OVN_SECURITY_GROUP_NAME: name,
+        }
         if description:
             external_ids[
                 SecurityGroupMapper.OVN_SECURITY_GROUP_DESCRIPTION
             ] = description
 
-        return (
-            DbSetCommand(self._idl, ovnconst.TABLE_PORT_GROUP, sec_group_id)
-            .add(ovnconst.ROW_PG_EXTERNAL_IDS, external_ids)
-            .build_command()
+        return self.bump_revision(sec_group_id, external_ids)
+
+    def bump_revision(self, sec_group_id, external_ids=None):
+        return BumpSecurityGroupRevisionCommand(
+            self._idl, sec_group_id, external_ids
         )
 
     @staticmethod
@@ -124,15 +122,6 @@ class OvnSecurityGroupApi(object):
             if name not in SecurityGroupMapper.WHITE_LIST_GROUP_NAMES
             else name
         )
-
-    @staticmethod
-    def get_bumped_revision_number(security_group):
-        current_revision = int(
-            security_group.external_ids[
-                SecurityGroupMapper.OVN_SECURITY_GROUP_REV_NUMBER
-            ]
-        )
-        return str(current_revision + 1)
 
     def create_security_group_rule(
         self,

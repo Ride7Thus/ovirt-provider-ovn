@@ -27,6 +27,8 @@ from neutron.mappers.security_groups import SecurityGroupRule
 from neutron.mappers.security_groups import SecurityGroupMapper
 from neutron.mappers.security_groups import SecurityGroupRuleMapper
 from neutron.api.base import NeutronApiBase
+from neutron import sg_rule_batcher
+from ovirt_provider_config_common import sg_rule_batching
 
 
 # The resource APIs are mixins of NeutronApi and call each other through
@@ -215,20 +217,41 @@ class SecurityGroupsApi(NeutronApiBase):
         remote_group_id=None,
     ):
         sec_group = self.ovn_north.get_security_group(security_group_id)
-        (
-            sec_group_rule,
-            remote_group,
-        ) = self.ovn_north.create_security_group_rule(
-            sec_group,
-            direction,
-            description=description,
-            ether_type=ether_type,
-            remote_ip_prefix=remote_ip_prefix,
-            port_min=port_min,
-            port_max=port_max,
-            protocol=protocol,
-            remote_group_id=remote_group_id,
-        )
+        if sg_rule_batching():
+            remote_group = self.ovn_north.get_remote_security_group(
+                remote_group_id
+            )
+            command = self.ovn_north.build_add_security_group_rule_command(
+                sec_group,
+                direction,
+                description=description,
+                ether_type=ether_type,
+                remote_ip_prefix=remote_ip_prefix,
+                port_min=port_min,
+                port_max=port_max,
+                protocol=protocol,
+                remote_group=remote_group,
+            )
+            sec_group_rule = sg_rule_batcher.get_batcher().submit(
+                self.ovn_north,
+                sec_group.uuid,
+                sg_rule_batcher.AddRuleChange(command),
+            )
+        else:
+            (
+                sec_group_rule,
+                remote_group,
+            ) = self.ovn_north.create_security_group_rule(
+                sec_group,
+                direction,
+                description=description,
+                ether_type=ether_type,
+                remote_ip_prefix=remote_ip_prefix,
+                port_min=port_min,
+                port_max=port_max,
+                protocol=protocol,
+                remote_group_id=remote_group_id,
+            )
         default_group_id = (
             sec_group.uuid
             if sec_group.name in SecurityGroupMapper.WHITE_LIST_GROUP_NAMES
@@ -243,7 +266,21 @@ class SecurityGroupsApi(NeutronApiBase):
 
     @assure_security_groups_support
     def delete_security_group_rule(self, security_group_rule_id):
-        self.ovn_north.remove_security_group_rule(security_group_rule_id)
+        if not sg_rule_batching():
+            self.ovn_north.remove_security_group_rule(security_group_rule_id)
+            return
+        rule = self.ovn_north.get_security_group_rule(security_group_rule_id)
+        sec_group = self.ovn_north.get_security_group(
+            self.ovn_north.get_security_group_id(rule)
+        )
+        sg_rule_batcher.get_batcher().submit(
+            self.ovn_north,
+            sec_group.uuid,
+            sg_rule_batcher.DeleteRuleChange(
+                self.ovn_north.build_delete_security_group_rule_command(rule),
+                security_group_rule_id,
+            ),
+        )
 
     def are_security_groups_supported(self):
         return ovnconst.TABLE_PORT_GROUP in self.idl.tables
