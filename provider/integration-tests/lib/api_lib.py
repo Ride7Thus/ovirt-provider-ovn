@@ -55,6 +55,10 @@ def get_ports():
     return _get_entities_by_type('ports')
 
 
+def get_routers():
+    return _get_entities_by_type('routers')
+
+
 def _get_entities_by_type(entity_type, mapper=None):
     reply = requests.get(ENDPOINT + entity_type)
     return reply.json().get(mapper or entity_type, [])
