@@ -1,5 +1,31 @@
 # Backlog
 
+## Renaming a router loses it until the provider restarts
+
+`PUT /v2.0/routers/{id}` with a new `name` renames the logical router in OVN
+and answers 404 "Router <id> does not exist". From then on the router is
+missing from `GET /v2.0/routers`, and `GET /v2.0/routers/{id}` answers 404,
+until the provider restarts; `GET /v2.0/routers/<new name>` finds it. The
+404 of the PUT itself comes from `RouterGatewaysApi._sync_router_snat()` ->
+`OvnNorth.get_lr()` -> `idl.lookup(Logical_Router, <id>)`, which no longer
+finds the row by uuid, falls back to `row_by_value(name=<id>)` and raises
+`RowNotFound`. Seen on 7f13f070 and 17b8ec90 (ovsdbapp 2.x from pip, OVN
+24.03), reproduced with the e2e-real setup of the UI plugin.
+
+To fix: find out why the IDL row disappears after the name update (the
+update command of `update_router()`), and add an integration test that
+renames a router and reads it back by id and in the list.
+
+## A router's status is wrong
+
+`RouterMapper.row2rest()` sets `status` with `if row.enabled`, but
+`Logical_Router.enabled` is an OVSDB optional, i.e. a list: a disabled router
+(`[False]`) is reported `ACTIVE`, a router created without the column (`[]`,
+enabled) `INACTIVE`. `admin_state_up` already does it right
+(`row.enabled[0] if row.enabled else True`).
+
+To fix: derive `status` from that same value.
+
 ## Unit tests fail with ovsdbapp 3.x
 
 `tox -e coverage` pins `ovsdbapp<3` (see `tox.ini`). The reason: ovsdbapp
