@@ -1,0 +1,23 @@
+# Backlog
+
+## Unit tests fail with ovsdbapp 3.x
+
+`tox -e coverage` pins `ovsdbapp<3` (see `tox.ini`). The reason: ovsdbapp
+3.x added a `tier` argument to `OvnNbApiIdlImpl.pg_acl_del()` and passes it
+on to `PgAclDelCommand`. A test mocks that command class and expects the
+old argument list, so it fails:
+
+- `provider/tests/test_api_security_groups.py`,
+  `test_delete_security_group_rule`: the `expected_del_call` assertion
+  fails in both parametrizations.
+
+None of the target distributions ships ovsdbapp 3.x yet (el8 and el9 have
+1.15, el10 has 2.11), so the pin is harmless for now.
+
+To fix:
+
+- Make `extend_call_by_version()` in `provider/tests/ovn_north_data.py`
+  handle 3.x (append `None` for `tier`), or compare only the arguments the
+  provider passes itself.
+- Check that the provider code still works with 3.x, not only the tests.
+- Remove the `ovsdbapp<3` pin from `tox.ini`.
