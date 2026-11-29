@@ -366,3 +366,20 @@ class TestResendingTheGateway(object):
         ]
         assert exclude_ips_writes == []
         api.ovn_north.add_lrp.assert_not_called()
+
+
+class TestRouterStatus(object):
+    @pytest.mark.parametrize(
+        'enabled,admin_state_up,status',
+        [
+            ([True], True, 'ACTIVE'),
+            ([False], False, 'INACTIVE'),
+            ([], True, 'ACTIVE'),
+        ],
+    )
+    def test_status_follows_enabled(self, enabled, admin_state_up, status):
+        lr = make_router_lr([], gateway=False)
+        lr.enabled = enabled
+        rest = RouterMapper.row2rest(Router(lr, None, None, None))
+        assert rest['admin_state_up'] is admin_state_up
+        assert rest['status'] == status

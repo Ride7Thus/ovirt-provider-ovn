@@ -1,15 +1,5 @@
 # Backlog
 
-## A router's status is wrong
-
-`RouterMapper.row2rest()` sets `status` with `if row.enabled`, but
-`Logical_Router.enabled` is an OVSDB optional, i.e. a list: a disabled router
-(`[False]`) is reported `ACTIVE`, a router created without the column (`[]`,
-enabled) `INACTIVE`. `admin_state_up` already does it right
-(`row.enabled[0] if row.enabled else True`).
-
-To fix: derive `status` from that same value.
-
 ## Unit tests fail with ovsdbapp 3.x
 
 `tox -e coverage` pins `ovsdbapp<3` (see `tox.ini`). The reason: ovsdbapp
