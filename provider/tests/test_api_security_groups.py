@@ -286,6 +286,42 @@ class TestSecurityGroupsApi(OvnNorthData):
         )
 
     @mock.patch(
+        'ovsdbapp.schema.ovn_northbound.impl_idl.OvnNbApiIdlImpl.lookup',
+        lambda idl, table, uuid: OvnNorthData.SECURITY_GROUP,
+    )
+    @mock.patch(
+        'ovsdbapp.backend.ovs_idl.transaction.Transaction.commit',
+        lambda x: OvnNorthData.SECURITY_GROUP,
+        [],
+    )
+    @mock.patch(
+        'ovndb.ovn_security_groups.BumpSecurityGroupRevisionCommand',
+        autospec=False,
+    )
+    @mock.patch(
+        'ovsdbapp.backend.ovs_idl.command.DbListCommand.execute',
+        lambda command, check_error: [],
+    )
+    def test_update_security_group_without_name(
+        self, mock_db_update, mock_connection
+    ):
+        ovn_north = NeutronApi(sec_group_support=True)
+        new_description = 'only the description changes'
+
+        ovn_north.update_security_group(
+            {SecurityGroupMapper.REST_SEC_GROUP_DESC: new_description},
+            str(OvnNorthData.SECURITY_GROUP_ID),
+        )
+
+        assert mock_db_update.call_count == 1
+        _, _, external_ids = mock_db_update.call_args[0]
+        assert SecurityGroupMapper.OVN_SECURITY_GROUP_NAME not in external_ids
+        assert (
+            external_ids[SecurityGroupMapper.OVN_SECURITY_GROUP_DESCRIPTION]
+            == new_description
+        )
+
+    @mock.patch(
         'ovsdbapp.backend.ovs_idl.transaction.Transaction.commit',
         lambda x: OvnNorthData.SECURITY_GROUP,
         [],

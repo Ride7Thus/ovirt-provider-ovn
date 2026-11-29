@@ -22,18 +22,6 @@ To fix:
 - Check that the provider code still works with 3.x, not only the tests.
 - Remove the `ovsdbapp<3` pin from `tox.ini`.
 
-## Updating a security group without a name fails with 500
-
-`PUT /v2.0/security-groups/{id}` with a body that has no `name`, for example
-`{"security_group": {"description": "x"}}`, passes validation
-(`SecurityGroupMapper._optional_update_data` allows leaving `name` out), and
-then `SecurityGroupMapper.rest2row()` reads `rest_sec_group_data['name']`
-and raises `KeyError`, answered with 500.
-
-To fix: use `.get()` in `rest2row()` and keep the current name when none is
-given, then make `name` optional in `SecurityGroupUpdate` in
-`docs/openapi/network-v2.yaml`.
-
 ## Router gateway with a null address fails with 500
 
 `ExternalGatewayInfo.external_fixed_ips[].ip_address` and `subnet_id` are

@@ -185,7 +185,9 @@ class SecurityGroupMapper(Mapper):
             return func(
                 wrapped_self,
                 security_group_id,
-                rest_sec_group_data[SecurityGroupMapper.REST_SEC_GROUP_NAME],
+                rest_sec_group_data.get(
+                    SecurityGroupMapper.REST_SEC_GROUP_NAME
+                ),
                 rest_sec_group_data.get(
                     SecurityGroupMapper.REST_SEC_GROUP_DESC
                 ),

@@ -1687,10 +1687,7 @@ components:
     SecurityGroupUpdate:
       type: object
       additionalProperties: false
-      description: |
-        `name` is required: an update without it fails with 500 (see
-        BACKLOG.md), although only the two attributes below are accepted.
-      required: [name]
+      description: Attributes left out keep their current value.
       properties:
         name:
           type: string
