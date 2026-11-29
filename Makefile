@@ -127,7 +127,7 @@ rpm: dist
 	rpmbuild $(RPMBUILD_ARGS) -ts $(DIST_FILE)
 	rpmbuild $(RPMBUILD_ARGS) --rebuild $(TMPREPOS)/SRPMS/*.src.rpm
 
-check: flake8 black
+check: flake8 black openapi
 
 black:
 	tox -e black
@@ -136,6 +136,10 @@ black:
 flake8:
 	tox -e flake8
 	@echo 'FLAKE8 test passed.'
+
+openapi:
+	tox -e openapi
+	@echo 'OpenAPI contract check passed.'
 
 unittest:
 	cd provider; $(PYTHON) -m pytest tests/

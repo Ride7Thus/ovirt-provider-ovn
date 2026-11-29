@@ -1,0 +1,1775 @@
+openapi: 3.1.0
+info:
+  title: ovirt-provider-ovn Networking API
+  version: '2.0'
+  summary: The subset of the OpenStack Networking API v2.0 served by ovirt-provider-ovn.
+  description: |
+    The networking service of ovirt-provider-ovn. It implements a subset of
+    the [OpenStack Networking API v2.0](https://docs.openstack.org/api-ref/network/v2/)
+    on top of the OVN northbound database.
+
+    ## Paths
+
+    The server drops the first path segment and does not check it, so
+    `/v2.0/networks`, `/networks/networks` and `/x/networks` are the same
+    request. Clients use `/v2.0`, as written in this document. A `.json`
+    suffix on the path is ignored as well (`/v2.0/networks.json`).
+
+    ## Authentication
+
+    Every request needs a token from the Identity API (`identity-v2.yaml`,
+    `POST /v2.0/tokens`) in the `X-Auth-Token` header. A missing or invalid
+    token is answered with 403.
+
+    ## Filtering
+
+    The list operations (`GET` on a collection) accept any attribute of the
+    listed resource as a query parameter and return only the items whose
+    attribute equals the given value, for example
+    `GET /v2.0/networks?name=net1`. Booleans compare case-insensitively
+    (`?admin_state_up=true`). Only the first value of a repeated parameter
+    is used. A parameter that is no attribute of the resource matches no
+    item, so the result is an empty list, except for the parameters listed
+    in the `url_filter_exception` option of the provider configuration,
+    which are ignored.
+
+    ## Unknown attributes
+
+    Unknown attributes in a request body are rejected with 400 when
+    creating or updating subnets (update only), security groups and
+    security group rules. For all other operations they are ignored.
+
+    ## Tenants
+
+    The provider has a single tenant, configured in the provider
+    configuration. `tenant_id` in responses is always that tenant.
+  license:
+    name: GPL-2.0-or-later
+    url: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+
+servers:
+  - url: '{scheme}://{host}:{port}/v2.0'
+    variables:
+      scheme:
+        default: https
+        enum: [http, https]
+        description: https when `[SSL] https-enabled` is set in the provider configuration.
+      host:
+        default: localhost
+      port:
+        default: '9696'
+        description: '`[PROVIDER] neutron-port` in the provider configuration.'
+
+security:
+  - token: []
+
+tags:
+  - name: general
+  - name: networks
+  - name: subnets
+  - name: ports
+  - name: routers
+  - name: floating-ips
+  - name: security-groups
+  - name: security-group-rules
+
+paths:
+  /:
+    get:
+      tags: [general]
+      operationId: listVersions
+      summary: List API versions
+      responses:
+        '200':
+          description: The single supported API version.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Versions'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /extensions:
+    get:
+      tags: [general]
+      operationId: listExtensions
+      summary: List extensions
+      responses:
+        '200':
+          description: The supported extensions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [extensions]
+                properties:
+                  extensions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Extension'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /extensions/{alias}:
+    parameters:
+      - name: alias
+        in: path
+        required: true
+        schema:
+          type: string
+          examples: [extraroute]
+    get:
+      tags: [general]
+      operationId: showExtension
+      summary: Check that an extension is supported
+      description: |
+        Unlike OpenStack, the response has no body: 200 means the extension
+        is supported, 404 that it is not.
+      responses:
+        '200':
+          description: The extension is supported.
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /tech:
+    get:
+      tags: [general]
+      operationId: getTechDump
+      summary: Dump networks, ports, subnets and routers
+      description: Diagnostic endpoint of ovirt-provider-ovn, not part of the OpenStack API.
+      responses:
+        '200':
+          description: All networks, ports, subnets and routers.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [networks, ports, subnets, routers]
+                properties:
+                  networks:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Network'
+                  ports:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Port'
+                  subnets:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Subnet'
+                  routers:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Router'
+        default:
+          $ref: '#/components/responses/Error'
+
+  # Networks
+
+  /networks:
+    get:
+      tags: [networks]
+      operationId: listNetworks
+      summary: List networks
+      responses:
+        '200':
+          description: The networks, filtered by the query parameters.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [networks]
+                properties:
+                  networks:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Network'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [networks]
+      operationId: createNetwork
+      summary: Create a network
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [network]
+              properties:
+                network:
+                  $ref: '#/components/schemas/NetworkCreate'
+      responses:
+        '201':
+          $ref: '#/components/responses/Network'
+        '400':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /networks/{network_id}:
+    parameters:
+      - $ref: '#/components/parameters/NetworkId'
+    get:
+      tags: [networks]
+      operationId: showNetwork
+      summary: Show a network
+      responses:
+        '200':
+          $ref: '#/components/responses/Network'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      tags: [networks]
+      operationId: updateNetwork
+      summary: Update a network
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [network]
+              properties:
+                network:
+                  $ref: '#/components/schemas/NetworkUpdate'
+      responses:
+        '200':
+          $ref: '#/components/responses/Network'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [networks]
+      operationId: deleteNetwork
+      summary: Delete a network
+      responses:
+        '204':
+          description: Deleted.
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+
+  # Subnets
+
+  /subnets:
+    get:
+      tags: [subnets]
+      operationId: listSubnets
+      summary: List subnets
+      responses:
+        '200':
+          description: The subnets, filtered by the query parameters.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [subnets]
+                properties:
+                  subnets:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Subnet'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [subnets]
+      operationId: createSubnet
+      summary: Create a subnet
+      description: A network has at most one subnet.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subnet]
+              properties:
+                subnet:
+                  $ref: '#/components/schemas/SubnetCreate'
+      responses:
+        '201':
+          $ref: '#/components/responses/Subnet'
+        '400':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /subnets/{subnet_id}:
+    parameters:
+      - $ref: '#/components/parameters/SubnetId'
+    get:
+      tags: [subnets]
+      operationId: showSubnet
+      summary: Show a subnet
+      responses:
+        '200':
+          $ref: '#/components/responses/Subnet'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      tags: [subnets]
+      operationId: updateSubnet
+      summary: Update a subnet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subnet]
+              properties:
+                subnet:
+                  $ref: '#/components/schemas/SubnetUpdate'
+      responses:
+        '200':
+          $ref: '#/components/responses/Subnet'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [subnets]
+      operationId: deleteSubnet
+      summary: Delete a subnet
+      responses:
+        '204':
+          description: Deleted.
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+
+  # Ports
+
+  /ports:
+    get:
+      tags: [ports]
+      operationId: listPorts
+      summary: List ports
+      responses:
+        '200':
+          description: The ports, filtered by the query parameters.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ports]
+                properties:
+                  ports:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Port'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [ports]
+      operationId: createPort
+      summary: Create a port
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [port]
+              properties:
+                port:
+                  $ref: '#/components/schemas/PortCreate'
+      responses:
+        '201':
+          $ref: '#/components/responses/Port'
+        '400':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /ports/{port_id}:
+    parameters:
+      - $ref: '#/components/parameters/PortId'
+    get:
+      tags: [ports]
+      operationId: showPort
+      summary: Show a port
+      responses:
+        '200':
+          $ref: '#/components/responses/Port'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      tags: [ports]
+      operationId: updatePort
+      summary: Update a port
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [port]
+              properties:
+                port:
+                  $ref: '#/components/schemas/PortUpdate'
+      responses:
+        '200':
+          $ref: '#/components/responses/Port'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [ports]
+      operationId: deletePort
+      summary: Delete a port
+      responses:
+        '204':
+          description: Deleted.
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+
+  # Routers
+
+  /routers:
+    get:
+      tags: [routers]
+      operationId: listRouters
+      summary: List routers
+      responses:
+        '200':
+          description: The routers, filtered by the query parameters.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [routers]
+                properties:
+                  routers:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Router'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [routers]
+      operationId: createRouter
+      summary: Create a router
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [router]
+              properties:
+                router:
+                  $ref: '#/components/schemas/RouterCreate'
+      responses:
+        '201':
+          $ref: '#/components/responses/Router'
+        '400':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /routers/{router_id}:
+    parameters:
+      - $ref: '#/components/parameters/RouterId'
+    get:
+      tags: [routers]
+      operationId: showRouter
+      summary: Show a router
+      responses:
+        '200':
+          $ref: '#/components/responses/Router'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      tags: [routers]
+      operationId: updateRouter
+      summary: Update a router
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [router]
+              properties:
+                router:
+                  $ref: '#/components/schemas/RouterUpdate'
+      responses:
+        '200':
+          $ref: '#/components/responses/Router'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [routers]
+      operationId: deleteRouter
+      summary: Delete a router
+      responses:
+        '204':
+          description: Deleted.
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /routers/{router_id}/add_router_interface:
+    parameters:
+      - $ref: '#/components/parameters/RouterId'
+    put:
+      tags: [routers]
+      operationId: addRouterInterface
+      summary: Attach a subnet or a port to a router
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RouterInterfaceAdd'
+      responses:
+        '200':
+          $ref: '#/components/responses/RouterInterface'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /routers/{router_id}/remove_router_interface:
+    parameters:
+      - $ref: '#/components/parameters/RouterId'
+    put:
+      tags: [routers]
+      operationId: removeRouterInterface
+      summary: Detach a subnet or a port from a router
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RouterInterfaceRemove'
+      responses:
+        '200':
+          $ref: '#/components/responses/RouterInterface'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+
+  # Floating IPs
+
+  /floatingips:
+    get:
+      tags: [floating-ips]
+      operationId: listFloatingIps
+      summary: List floating IPs
+      responses:
+        '200':
+          description: The floating IPs, filtered by the query parameters.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [floatingips]
+                properties:
+                  floatingips:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/FloatingIp'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [floating-ips]
+      operationId: createFloatingIp
+      summary: Create a floating IP
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [floatingip]
+              properties:
+                floatingip:
+                  $ref: '#/components/schemas/FloatingIpCreate'
+      responses:
+        '201':
+          $ref: '#/components/responses/FloatingIp'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /floatingips/{floatingip_id}:
+    parameters:
+      - $ref: '#/components/parameters/FloatingIpId'
+    get:
+      tags: [floating-ips]
+      operationId: showFloatingIp
+      summary: Show a floating IP
+      responses:
+        '200':
+          $ref: '#/components/responses/FloatingIp'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      tags: [floating-ips]
+      operationId: updateFloatingIp
+      summary: Associate, disassociate or describe a floating IP
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [floatingip]
+              properties:
+                floatingip:
+                  $ref: '#/components/schemas/FloatingIpUpdate'
+      responses:
+        '200':
+          $ref: '#/components/responses/FloatingIp'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [floating-ips]
+      operationId: deleteFloatingIp
+      summary: Delete a floating IP
+      responses:
+        '204':
+          description: Deleted.
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+
+  # Security groups
+
+  /security-groups:
+    get:
+      tags: [security-groups]
+      operationId: listSecurityGroups
+      summary: List security groups
+      responses:
+        '200':
+          description: The security groups, filtered by the query parameters.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [security_groups]
+                properties:
+                  security_groups:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SecurityGroup'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [security-groups]
+      operationId: createSecurityGroup
+      summary: Create a security group
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [security_group]
+              properties:
+                security_group:
+                  $ref: '#/components/schemas/SecurityGroupCreate'
+      responses:
+        '201':
+          $ref: '#/components/responses/SecurityGroup'
+        '400':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /security-groups/{security_group_id}:
+    parameters:
+      - $ref: '#/components/parameters/SecurityGroupId'
+    get:
+      tags: [security-groups]
+      operationId: showSecurityGroup
+      summary: Show a security group
+      responses:
+        '200':
+          $ref: '#/components/responses/SecurityGroup'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      tags: [security-groups]
+      operationId: updateSecurityGroup
+      summary: Update a security group
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [security_group]
+              properties:
+                security_group:
+                  $ref: '#/components/schemas/SecurityGroupUpdate'
+      responses:
+        '200':
+          $ref: '#/components/responses/SecurityGroup'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [security-groups]
+      operationId: deleteSecurityGroup
+      summary: Delete a security group
+      responses:
+        '204':
+          description: Deleted.
+        '400':
+          description: The group is the default one or still used by ports.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+
+  # Security group rules
+
+  /security-group-rules:
+    get:
+      tags: [security-group-rules]
+      operationId: listSecurityGroupRules
+      summary: List security group rules
+      responses:
+        '200':
+          description: The security group rules, filtered by the query parameters.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [security_group_rules]
+                properties:
+                  security_group_rules:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SecurityGroupRule'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags: [security-group-rules]
+      operationId: createSecurityGroupRule
+      summary: Create a security group rule
+      description: |
+        Rule creations and deletions sent in parallel are committed to OVN
+        together, so many concurrent requests are cheaper than the same
+        number of sequential ones. Each request still gets its own result.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [security_group_rule]
+              properties:
+                security_group_rule:
+                  $ref: '#/components/schemas/SecurityGroupRuleCreate'
+      responses:
+        '201':
+          $ref: '#/components/responses/SecurityGroupRule'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /security-group-rules/{security_group_rule_id}:
+    parameters:
+      - $ref: '#/components/parameters/SecurityGroupRuleId'
+    get:
+      tags: [security-group-rules]
+      operationId: showSecurityGroupRule
+      summary: Show a security group rule
+      responses:
+        '200':
+          $ref: '#/components/responses/SecurityGroupRule'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags: [security-group-rules]
+      operationId: deleteSecurityGroupRule
+      summary: Delete a security group rule
+      responses:
+        '204':
+          description: Deleted.
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+
+components:
+  securitySchemes:
+    token:
+      type: apiKey
+      in: header
+      name: X-Auth-Token
+      description: Token from `POST /v2.0/tokens` of the Identity API.
+
+  parameters:
+    NetworkId:
+      name: network_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    SubnetId:
+      name: subnet_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    PortId:
+      name: port_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    RouterId:
+      name: router_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    FloatingIpId:
+      name: floatingip_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    SecurityGroupId:
+      name: security_group_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    SecurityGroupRuleId:
+      name: security_group_rule_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Uuid'
+
+  responses:
+    Error:
+      description: |
+        An error. 400 for invalid input, 403 for a missing or invalid token,
+        404 for an unknown path or resource, 405 for an unsupported method,
+        409 for a conflict with the current state, 500 for any other
+        failure, 501 for an unimplemented feature, 502 and 504 when the
+        authentication backend fails or times out.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Network:
+      description: The network.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [network]
+            properties:
+              network:
+                $ref: '#/components/schemas/Network'
+    Subnet:
+      description: The subnet.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [subnet]
+            properties:
+              subnet:
+                $ref: '#/components/schemas/Subnet'
+    Port:
+      description: The port.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [port]
+            properties:
+              port:
+                $ref: '#/components/schemas/Port'
+    Router:
+      description: The router.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [router]
+            properties:
+              router:
+                $ref: '#/components/schemas/Router'
+    RouterInterface:
+      description: The router interface. Unlike the other resources, it is not wrapped in an envelope.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RouterInterface'
+    FloatingIp:
+      description: The floating IP.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [floatingip]
+            properties:
+              floatingip:
+                $ref: '#/components/schemas/FloatingIp'
+    SecurityGroup:
+      description: The security group.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [security_group]
+            properties:
+              security_group:
+                $ref: '#/components/schemas/SecurityGroup'
+    SecurityGroupRule:
+      description: The security group rule.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [security_group_rule]
+            properties:
+              security_group_rule:
+                $ref: '#/components/schemas/SecurityGroupRule'
+
+  schemas:
+    Uuid:
+      type: string
+      format: uuid
+
+    IpAddress:
+      type: string
+      description: An IPv4 or IPv6 address.
+      examples: [192.168.1.10, 'fd00::10']
+
+    Cidr:
+      type: string
+      examples: [192.168.1.0/24, 'fd00::/64']
+
+    Timestamp:
+      type: [string, 'null']
+      format: date-time
+      description: UTC, with a `Z` suffix.
+      examples: ['2026-11-29T14:00:00Z']
+
+    TenantId:
+      type: string
+      description: The single tenant of the provider, from its configuration.
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [message, code, title]
+          properties:
+            message:
+              type: string
+              description: What went wrong.
+            code:
+              type: integer
+              description: The HTTP status code.
+            title:
+              type: string
+              description: The HTTP reason phrase.
+              examples: [Bad Request]
+
+    Versions:
+      type: object
+      required: [versions]
+      properties:
+        versions:
+          type: array
+          items:
+            type: object
+            required: [id, status, links]
+            properties:
+              id:
+                type: string
+                const: v2.0
+              status:
+                type: string
+                const: CURRENT
+              links:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Link'
+
+    Link:
+      type: object
+      required: [href, rel]
+      properties:
+        href:
+          type: string
+          format: uri
+        rel:
+          type: string
+
+    Extension:
+      type: object
+      required: [alias, name, description, updated, links]
+      properties:
+        alias:
+          type: string
+          examples: [extraroute]
+        name:
+          type: string
+          examples: [Neutron Extra Route]
+        description:
+          type: string
+        updated:
+          type: string
+        links:
+          type: array
+          items: {}
+
+    # Networks
+
+    Network:
+      type: object
+      required: [id, name, tenant_id, status, port_security_enabled, mtu]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+        tenant_id:
+          $ref: '#/components/schemas/TenantId'
+        status:
+          type: string
+          const: ACTIVE
+        port_security_enabled:
+          type: boolean
+        mtu:
+          type: integer
+          description: The MTU of the network, or the configured DHCP MTU when none is set.
+        provider:network_type:
+          type: string
+          enum: [flat, vlan]
+          description: Only present for networks connected to a physical network.
+        provider:physical_network:
+          type: string
+          description: Only present for networks connected to a physical network.
+        provider:segmentation_id:
+          type: integer
+          description: The VLAN id. Only present for vlan networks.
+
+    NetworkUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+        mtu:
+          type: integer
+          description: At most `max-allowed-mtu` of the provider configuration, unless that is 0.
+        port_security_enabled:
+          type: boolean
+          default: false
+        provider:network_type:
+          type: string
+          enum: [flat, vlan]
+          description: |
+            Connects the network to a physical network. `flat` needs
+            `provider:physical_network`, `vlan` needs it and
+            `provider:segmentation_id` too.
+        provider:physical_network:
+          type: string
+          description: Only allowed together with `provider:network_type`.
+        provider:segmentation_id:
+          type: integer
+          description: The VLAN id. Only allowed with `provider:network_type` vlan.
+
+    NetworkCreate:
+      allOf:
+        - $ref: '#/components/schemas/NetworkUpdate'
+        - type: object
+          required: [name]
+
+    # Subnets
+
+    AllocationPool:
+      type: [object, 'null']
+      description: From the third address of the CIDR to its last. null for CIDRs of 2 addresses or less.
+      required: [start, end]
+      properties:
+        start:
+          $ref: '#/components/schemas/IpAddress'
+        end:
+          $ref: '#/components/schemas/IpAddress'
+
+    Ipv6AddressMode:
+      type: string
+      enum: [dhcpv6-stateful, dhcpv6-stateless]
+
+    Subnet:
+      type: object
+      required:
+        - id
+        - cidr
+        - network_id
+        - ip_version
+        - tenant_id
+        - enable_dhcp
+        - allocation_pools
+        - dns_nameservers
+        - tags
+        - service_types
+        - host_routes
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+          description: Only present when the subnet has a name.
+        cidr:
+          $ref: '#/components/schemas/Cidr'
+        network_id:
+          $ref: '#/components/schemas/Uuid'
+        ip_version:
+          type: integer
+          enum: [4, 6]
+        tenant_id:
+          $ref: '#/components/schemas/TenantId'
+        enable_dhcp:
+          type: boolean
+          const: true
+        gateway_ip:
+          $ref: '#/components/schemas/IpAddress'
+        dns_nameservers:
+          type: array
+          items:
+            $ref: '#/components/schemas/IpAddress'
+        allocation_pools:
+          type: array
+          items:
+            $ref: '#/components/schemas/AllocationPool'
+        ipv6_address_mode:
+          $ref: '#/components/schemas/Ipv6AddressMode'
+        tags:
+          type: array
+          maxItems: 0
+        service_types:
+          type: array
+          maxItems: 0
+        host_routes:
+          type: array
+          maxItems: 0
+
+    SubnetUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        gateway_ip:
+          $ref: '#/components/schemas/IpAddress'
+        dns_nameservers:
+          type: array
+          items:
+            $ref: '#/components/schemas/IpAddress'
+        enable_dhcp:
+          type: boolean
+          const: true
+          description: DHCP cannot be disabled.
+        allocation_pools:
+          description: Accepted and ignored, the pool always spans the whole CIDR.
+          type: array
+
+    SubnetCreate:
+      type: object
+      required: [network_id, cidr, ip_version]
+      properties:
+        network_id:
+          $ref: '#/components/schemas/Uuid'
+        cidr:
+          $ref: '#/components/schemas/Cidr'
+        ip_version:
+          type: integer
+          enum: [4, 6]
+          description: Must match the version of `cidr` and `gateway_ip`.
+        name:
+          type: string
+        gateway_ip:
+          $ref: '#/components/schemas/IpAddress'
+        dns_nameservers:
+          type: array
+          items:
+            $ref: '#/components/schemas/IpAddress'
+        enable_dhcp:
+          type: boolean
+          const: true
+          description: DHCP cannot be disabled.
+        ipv6_address_mode:
+          description: |
+            Only for `ip_version` 6. Defaults to `dhcp-ipv6-address-mode` of
+            the provider configuration. Anything but `dhcpv6-stateful` needs a
+            /64 CIDR. The raw OVN values `dhcpv6_stateful` and
+            `dhcpv6_stateless` are accepted too.
+          type: string
+          enum: [dhcpv6-stateful, dhcpv6-stateless, dhcpv6_stateful, dhcpv6_stateless]
+
+    # Ports
+
+    FixedIp:
+      type: object
+      properties:
+        ip_address:
+          $ref: '#/components/schemas/IpAddress'
+        subnet_id:
+          type: [string, 'null']
+          format: uuid
+
+    Port:
+      type: object
+      required:
+        - id
+        - name
+        - network_id
+        - tenant_id
+        - security_groups
+        - port_security_enabled
+        - fixed_ips
+        - admin_state_up
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+        network_id:
+          $ref: '#/components/schemas/Uuid'
+        tenant_id:
+          $ref: '#/components/schemas/TenantId'
+        mac_address:
+          type: string
+          description: Only present when OVN has an address for the port.
+        admin_state_up:
+          type: boolean
+          description: True only when the port is both enabled and up in OVN.
+        device_id:
+          type: string
+        device_owner:
+          type: string
+          examples: [oVirt, network:router_interface, network:router_gateway]
+        binding:host_id:
+          type: string
+          description: The chassis the port is requested on.
+        fixed_ips:
+          type: array
+          maxItems: 1
+          items:
+            $ref: '#/components/schemas/FixedIp'
+        port_security_enabled:
+          type: boolean
+        security_groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/Uuid'
+
+    PortUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+        mac_address:
+          type: string
+          examples: ['00:1a:4a:16:01:51']
+        admin_state_up:
+          type: boolean
+        device_id:
+          type: string
+        device_owner:
+          type: string
+        binding:host_id:
+          type: string
+        fixed_ips:
+          type: array
+          maxItems: 1
+          items:
+            type: object
+            description: Needs at least one of `ip_address` and `subnet_id`.
+            minProperties: 1
+            properties:
+              ip_address:
+                $ref: '#/components/schemas/IpAddress'
+              subnet_id:
+                $ref: '#/components/schemas/Uuid'
+        port_security_enabled:
+          type: boolean
+        security_groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/Uuid'
+
+    PortCreate:
+      allOf:
+        - $ref: '#/components/schemas/PortUpdate'
+        - type: object
+          required: [network_id]
+          properties:
+            network_id:
+              $ref: '#/components/schemas/Uuid'
+
+    # Routers
+
+    Route:
+      type: object
+      required: [destination, nexthop]
+      properties:
+        destination:
+          $ref: '#/components/schemas/Cidr'
+        nexthop:
+          $ref: '#/components/schemas/IpAddress'
+
+    ExternalGatewayInfo:
+      type: object
+      required: [network_id, external_fixed_ips]
+      properties:
+        network_id:
+          $ref: '#/components/schemas/Uuid'
+        enable_snat:
+          type: boolean
+          default: true
+        external_fixed_ips:
+          type: array
+          minItems: 1
+          maxItems: 1
+          items:
+            type: object
+            required: [subnet_id, ip_address]
+            properties:
+              subnet_id:
+                type: [string, 'null']
+                format: uuid
+              ip_address:
+                type: [string, 'null']
+
+    Router:
+      type: object
+      required:
+        - id
+        - name
+        - admin_state_up
+        - status
+        - tenant_id
+        - external_gateway_info
+        - routes
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+        admin_state_up:
+          type: boolean
+        status:
+          type: string
+          enum: [ACTIVE, INACTIVE]
+        tenant_id:
+          $ref: '#/components/schemas/TenantId'
+        external_gateway_info:
+          oneOf:
+            - $ref: '#/components/schemas/ExternalGatewayInfo'
+            - type: 'null'
+        routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Route'
+
+    RouterUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+        admin_state_up:
+          type: boolean
+          default: true
+        external_gateway_info:
+          $ref: '#/components/schemas/ExternalGatewayInfo'
+        routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Route'
+
+    RouterCreate:
+      $ref: '#/components/schemas/RouterUpdate'
+
+    RouterInterfaceAdd:
+      type: object
+      description: Exactly one of `subnet_id` and `port_id`.
+      oneOf:
+        - required: [subnet_id]
+          not:
+            required: [port_id]
+        - required: [port_id]
+          not:
+            required: [subnet_id]
+      properties:
+        subnet_id:
+          $ref: '#/components/schemas/Uuid'
+        port_id:
+          $ref: '#/components/schemas/Uuid'
+
+    RouterInterfaceRemove:
+      type: object
+      description: At least one of `subnet_id` and `port_id`.
+      minProperties: 1
+      properties:
+        subnet_id:
+          $ref: '#/components/schemas/Uuid'
+        port_id:
+          $ref: '#/components/schemas/Uuid'
+
+    RouterInterface:
+      type: object
+      required: [id, network_id, port_id, subnet_id, subnet_ids, tenant_id]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+          description: The router id.
+        network_id:
+          $ref: '#/components/schemas/Uuid'
+        port_id:
+          $ref: '#/components/schemas/Uuid'
+        subnet_id:
+          $ref: '#/components/schemas/Uuid'
+        subnet_ids:
+          type: array
+          items:
+            $ref: '#/components/schemas/Uuid'
+        tenant_id:
+          $ref: '#/components/schemas/TenantId'
+
+    # Floating IPs
+
+    FloatingIp:
+      type: object
+      required:
+        - id
+        - floating_network_id
+        - tenant_id
+        - project_id
+        - floating_ip_address
+        - fixed_ip_address
+        - subnet_id
+        - port_id
+        - router_id
+        - status
+        - port_details
+        - port_forwardings
+        - description
+        - created_at
+        - updated_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        floating_network_id:
+          $ref: '#/components/schemas/Uuid'
+        tenant_id:
+          $ref: '#/components/schemas/TenantId'
+        project_id:
+          $ref: '#/components/schemas/TenantId'
+        floating_ip_address:
+          $ref: '#/components/schemas/IpAddress'
+        fixed_ip_address:
+          type: [string, 'null']
+          description: The address of the associated port, null when not associated.
+        subnet_id:
+          type: [string, 'null']
+          format: uuid
+        port_id:
+          type: [string, 'null']
+          format: uuid
+        router_id:
+          type: [string, 'null']
+          format: uuid
+          description: The router doing the NAT, null when not associated.
+        status:
+          type: string
+          enum: [ACTIVE, DOWN]
+          description: ACTIVE when associated with a port.
+        port_details:
+          description: Empty when not associated.
+          type: object
+          properties:
+            name:
+              type: string
+            network_id:
+              $ref: '#/components/schemas/Uuid'
+            mac_address:
+              type: [string, 'null']
+            admin_state_up:
+              type: boolean
+            device_id:
+              type: [string, 'null']
+            device_owner:
+              type: [string, 'null']
+            status:
+              type: string
+              enum: [ACTIVE, DOWN]
+        port_forwardings:
+          type: array
+          maxItems: 0
+        description:
+          type: string
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+
+    FloatingIpCreate:
+      type: object
+      required: [floating_network_id]
+      properties:
+        floating_network_id:
+          $ref: '#/components/schemas/Uuid'
+        floating_ip_address:
+          $ref: '#/components/schemas/IpAddress'
+          description: Allocated from the network's subnet when not given.
+        port_id:
+          type: [string, 'null']
+          format: uuid
+          description: The port to associate with right away.
+        description:
+          type: string
+          maxLength: 64
+        fixed_ip_address:
+          description: Not supported, any value but null or empty is rejected.
+          type: 'null'
+
+    FloatingIpUpdate:
+      type: object
+      properties:
+        port_id:
+          type: [string, 'null']
+          format: uuid
+          description: |
+            A port id associates the floating IP with that port, null
+            disassociates it. Leaving the attribute out keeps the association
+            as it is.
+        description:
+          type: string
+          maxLength: 64
+        fixed_ip_address:
+          description: Not supported, any value but null or empty is rejected.
+          type: 'null'
+
+    # Security groups
+
+    SecurityGroup:
+      type: object
+      required:
+        - id
+        - name
+        - security_group_rules
+        - tags
+        - revision_number
+        - created_at
+        - updated_at
+        - tenant_id
+        - project_id
+        - description
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        name:
+          type: string
+        description:
+          type: [string, 'null']
+        tenant_id:
+          type: [string, 'null']
+        project_id:
+          type: [string, 'null']
+        revision_number:
+          type: integer
+        created_at:
+          $ref: '#/components/schemas/Timestamp'
+        updated_at:
+          $ref: '#/components/schemas/Timestamp'
+        tags:
+          type: array
+          maxItems: 0
+        security_group_rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/SecurityGroupRule'
+
+    SecurityGroupCreate:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        tenant_id:
+          type: string
+        project_id:
+          type: string
+
+    SecurityGroupUpdate:
+      type: object
+      additionalProperties: false
+      description: |
+        `name` is required: an update without it fails with 500 (see
+        BACKLOG.md), although only the two attributes below are accepted.
+      required: [name]
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+
+    Direction:
+      type: string
+      enum: [ingress, egress]
+
+    Ethertype:
+      type: string
+      enum: [IPv4, IPv6]
+
+    SecurityGroupRule:
+      type: object
+      required:
+        - id
+        - direction
+        - security_group_id
+        - description
+        - ethertype
+        - remote_ip_prefix
+        - port_range_min
+        - port_range_max
+        - protocol
+        - remote_group_id
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        direction:
+          $ref: '#/components/schemas/Direction'
+        security_group_id:
+          type: [string, 'null']
+          format: uuid
+        description:
+          type: [string, 'null']
+        ethertype:
+          $ref: '#/components/schemas/Ethertype'
+        protocol:
+          type: [string, 'null']
+          examples: [tcp, udp, icmp]
+        port_range_min:
+          type: [integer, 'null']
+        port_range_max:
+          type: [integer, 'null']
+        remote_ip_prefix:
+          type: [string, 'null']
+        remote_group_id:
+          type: [string, 'null']
+          format: uuid
+
+    SecurityGroupRuleCreate:
+      type: object
+      additionalProperties: false
+      required: [direction, security_group_id]
+      description: At most one of `remote_ip_prefix` and `remote_group_id`.
+      not:
+        required: [remote_ip_prefix, remote_group_id]
+      properties:
+        security_group_id:
+          $ref: '#/components/schemas/Uuid'
+        direction:
+          $ref: '#/components/schemas/Direction'
+        ethertype:
+          allOf:
+            - $ref: '#/components/schemas/Ethertype'
+          default: IPv4
+          description: Must match the IP version of `remote_ip_prefix`.
+        protocol:
+          type: string
+          examples: [tcp, udp, icmp]
+        port_range_min:
+          type: integer
+        port_range_max:
+          type: integer
+        remote_ip_prefix:
+          $ref: '#/components/schemas/Cidr'
+        remote_group_id:
+          $ref: '#/components/schemas/Uuid'
+        description:
+          type: string
