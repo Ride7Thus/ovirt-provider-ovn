@@ -106,8 +106,32 @@ function wait_for_provider {
   "
 }
 
+# On el8/el9 the provider runs on python3.12, with the packages built by
+# packaging/python3.12/build.sh. CI downloads them to exported-deps/el<N>.
+function install_python312_deps {
+  container_exec "$PROVIDER_ID" "
+    . /etc/os-release
+    el=\${VERSION_ID%%.*}
+    [[ \$el == 8 || \$el == 9 ]] || exit 0
+    deps=$CONTAINER_SRC_CODE_PATH/exported-deps/el\$el
+    if [[ ! -d \$deps ]]; then
+      echo \"el\$el needs the python3.12 deps in \$deps\" >&2
+      exit 1
+    fi
+    dnf install -y \
+      --repofrompath=python312-deps,\$deps \
+      --setopt=python312-deps.gpgcheck=0 \
+      python3.12 \
+      python3.12-netaddr \
+      python3.12-ovs \
+      python3.12-ovsdbapp \
+      python3.12-requests
+  "
+}
+
 function create_rpms {
   cleanup_past_builds
+  install_python312_deps
   container_exec "$PROVIDER_ID" "touch /var/log/ovirt-provider-ovn.log"
   # Fix git ownership issue in container
   container_exec "$PROVIDER_ID" "git config --global --add safe.directory $CONTAINER_SRC_CODE_PATH"

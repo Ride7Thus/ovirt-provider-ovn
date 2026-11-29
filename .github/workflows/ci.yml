@@ -85,6 +85,7 @@ jobs:
         run: make unittest PYTHON="$(automation/provider_python.sh)"
 
   integration-tests:
+    needs: python312-deps
     env:
       RUN_INTEG_TESTS: 1
       IMAGE_TAG: ${{ matrix.tag }}
@@ -95,6 +96,13 @@ jobs:
         tag: [ centos-9, centos-10, almalinux-9, almalinux-10 ]
     steps:
       - uses: actions/checkout@v7
+      # The provider images are el9 or el10, see install_python312_deps in
+      # automation/create_it_env.sh.
+      - name: Download python3.12 deps
+        uses: actions/download-artifact@v7
+        with:
+          name: python312-deps-el9
+          path: exported-deps/el9
       - name: Install dependencies
         run: |
           sudo apt update
