@@ -190,9 +190,17 @@ class FloatingIpsApi(NeutronApiBase):
             return True
         return address not in (cidr.network, cidr.broadcast)
 
-    def _allocate_floating_ip_address(self, network, subnet, requested_ip):
+    def _allocate_floating_ip_address(
+        self, network, subnet, requested_ip, reserved=()
+    ):
+        """
+        Pick a free address of the subnet, or check that requested_ip is
+        free. reserved lists addresses already picked for the same
+        transaction.
+        """
         cidr = IPNetwork(subnet.cidr)
         unavailable = ip_utils.get_network_used_ips(network)
+        unavailable.update(reserved)
         gateway = subnet.options.get(SubnetMapper.OVN_GATEWAY)
         if gateway:
             unavailable.add(gateway)
@@ -232,6 +240,7 @@ class FloatingIpsApi(NeutronApiBase):
         if (
             not self._is_port_ovirt_controlled(port)
             or self._is_floating_ip_port(port)
+            or self._is_lb_health_check_port(port)
             or port.type == ovnconst.LSP_TYPE_ROUTER
         ):
             raise BadRequestError(
@@ -285,7 +294,20 @@ class FloatingIpsApi(NeutronApiBase):
             port_id=str(port.name), router_id=str(lr.uuid), logical_ip=port_ip
         )
 
+    def _is_lb_vip_port_id(self, port_id):
+        if not port_id:
+            return False
+        try:
+            port = self.ovn_north.get_lsp(lsp_id=port_id)
+        except (ElementNotFoundError, BadRequestError):
+            return False
+        return self._is_lb_vip_port(port)
+
     def _add_floatingip_nat(self, floatingip_ip, target, transaction):
+        # A floating IP of a load balancer VIP is no NAT entry, but one more
+        # VIP of the load balancer (LbSyncCommand)
+        if self._is_lb_vip_port_id(target.port_id):
+            return
         self.ovn_north.add_nat(
             lr_id=target.router_id,
             nat_type=ovnconst.NAT_BOTH,
@@ -300,6 +322,12 @@ class FloatingIpsApi(NeutronApiBase):
         )
         floatingip_ip = ip_utils.get_port_ip(floatingip_lsp)
         if not router_id or not floatingip_ip:
+            return
+        if self._is_lb_vip_port_id(
+            floatingip_lsp.external_ids.get(
+                FloatingipMapper.OVN_FLOATINGIP_PORT_ID
+            )
+        ):
             return
         try:
             self.ovn_north.get_lr(lr_id=router_id)
@@ -411,6 +439,7 @@ class FloatingIpsApi(NeutronApiBase):
                 )
                 if target:
                     self._add_floatingip_nat(floatingip_ip, target, tx)
+                    self._sync_load_balancers_of_ports([target.port_id], tx)
         return self._get_floatingip(self._get_floatingip_lsp(floatingip_id))
 
     @FloatingipMapper.validate_update
@@ -423,6 +452,9 @@ class FloatingIpsApi(NeutronApiBase):
             values[FloatingipMapper.OVN_FLOATINGIP_DESCRIPTION] = kwargs[
                 'description'
             ]
+        old_port_id = lsp.external_ids.get(
+            FloatingipMapper.OVN_FLOATINGIP_PORT_ID
+        )
         with self.tx_manager.transaction() as tx:
             if 'port_id' not in kwargs:
                 self._set_floatingip_external_ids(lsp, tx, values)
@@ -445,6 +477,9 @@ class FloatingIpsApi(NeutronApiBase):
                     target.router_id
                 )
                 self._set_floatingip_external_ids(lsp, tx, values)
+            self._sync_load_balancers_of_ports(
+                [old_port_id, kwargs.get('port_id')], tx
+            )
         return self._get_floatingip(self._get_floatingip_lsp(floatingip_id))
 
     @staticmethod
@@ -462,6 +497,14 @@ class FloatingIpsApi(NeutronApiBase):
         with self.tx_manager.transaction() as tx:
             self._remove_floatingip_nat(lsp, tx)
             self.ovn_north.remove_lsp(str(lsp.name), transaction=tx)
+            self._sync_load_balancers_of_ports(
+                [
+                    lsp.external_ids.get(
+                        FloatingipMapper.OVN_FLOATINGIP_PORT_ID
+                    )
+                ],
+                tx,
+            )
 
     def _disassociate_port_floatingips(self, port_id, transaction):
         for lsp in self._list_floatingip_lsps():

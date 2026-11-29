@@ -49,3 +49,15 @@ To fix: use `get_entity(content, 'router')`.
 served routes. Validating the mappers' output (`row2rest()`) and the
 accepted input against the schemas in `docs/openapi/` would catch a mapper
 change that forgets the contract.
+
+## Network load balancer (Octavia v2 API): what is left
+
+The Octavia v2 API is served on `[PROVIDER] octavia-port` (design and
+behavior in `docs/specs/nlb.md`). Missing:
+
+- Integration tests in `provider/integration-tests/` with the Ansible
+  `openstack.cloud.lb_*` modules and traffic through the data plane. So far
+  it was tested by hand against OVN 24.03 only.
+- A run against the OVN versions shipped for el8 and el9.
+- `SOURCE_IP` (`selection_fields=ip_src`), `allowed_cidrs` (an ACL on the
+  VIP), SCTP and IPv6 health monitors, pagination of list requests.

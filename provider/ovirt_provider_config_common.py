@@ -72,6 +72,12 @@ from ovirt_provider_config import KEY_OPENSTACK_TENANT_DESCRIPTION
 from ovirt_provider_config import KEY_OPENSTACK_TENANT_ID
 from ovirt_provider_config import KEY_OPENSTACK_TENANT_NAME
 from ovirt_provider_config import KEY_OVN_REMOTE
+from ovirt_provider_config import KEY_OVN_SB_REMOTE
+from ovirt_provider_config import DEFAULT_OVN_SB_REMOTE
+from ovirt_provider_config import KEY_OCTAVIA_PORT
+from ovirt_provider_config import DEFAULT_OCTAVIA_PORT
+from ovirt_provider_config import KEY_OPENSTACK_OCTAVIA_ID
+from ovirt_provider_config import DEFAULT_OPENSTACK_OCTAVIA_ID
 from ovirt_provider_config import KEY_OVS_VERSION_29
 from ovirt_provider_config import KEY_PROVIDER_HOST
 from ovirt_provider_config import KEY_SSL_CACERT_FILE
@@ -101,6 +107,7 @@ SERVICE_URL = '{protocol}://{host}:{port}/'
 KEYSTONE_VERSION = 'v2.0/'
 NEUTRON_VERSION = 'v2.0/'
 NOVA_VERSION = 'v2.1/'
+OCTAVIA_VERSION = 'v2/'
 
 
 def neturon_port():
@@ -121,6 +128,12 @@ def nova_port():
     )
 
 
+def octavia_port():
+    return ovirt_provider_config.getint(
+        CONFIG_SECTION_PROVIDER, KEY_OCTAVIA_PORT, DEFAULT_OCTAVIA_PORT
+    )
+
+
 def provider_host():
     return ovirt_provider_config.get(
         CONFIG_SECTION_PROVIDER, KEY_PROVIDER_HOST, DEFAULT_PROVIDER_HOST
@@ -138,6 +151,14 @@ def openstack_neutron_id():
         CONFIG_SECTION_PROVIDER,
         KEY_OPENSTACK_NEUTRON_ID,
         DEFAULT_OPENSTACK_NEUTRON_ID,
+    )
+
+
+def openstack_octavia_id():
+    return ovirt_provider_config.get(
+        CONFIG_SECTION_PROVIDER,
+        KEY_OPENSTACK_OCTAVIA_ID,
+        DEFAULT_OPENSTACK_OCTAVIA_ID,
     )
 
 
@@ -189,6 +210,18 @@ def nova_url():
     )
 
 
+def octavia_url():
+    return SERVICE_URL.format(
+        protocol=PROTOCOL_HTTPS if ssl_enabled() else PROTOCOL_HTTP,
+        host=provider_host(),
+        port=octavia_port(),
+    )
+
+
+def octavia_url_with_version():
+    return octavia_url() + OCTAVIA_VERSION
+
+
 def neutron_url_with_version():
     return neutron_url() + NEUTRON_VERSION
 
@@ -236,6 +269,12 @@ def ssl_cacert_file():
 def ssl_ciphers_string():
     return ovirt_provider_config.get(
         CONFIG_SECTION_SSL, KEY_SSL_CIPHERS_STRING, DEFAULT_SSL_CIPHERS_STRING
+    )
+
+
+def ovn_sb_remote():
+    return ovirt_provider_config.get(
+        CONFIG_SECTION_OVN_REMOTE, KEY_OVN_SB_REMOTE, DEFAULT_OVN_SB_REMOTE
     )
 
 

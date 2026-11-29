@@ -261,6 +261,7 @@ class NetworksApi(NeutronApiBase):
         validate.network_has_no_ports(
             network_id, network.ports, self._get_localnet_lsp(network)
         )
+        self._validate_network_not_used_by_load_balancers(network_id)
 
         with self.tx_manager.transaction() as tx:
             subnets = self.ovn_north.list_dhcp()

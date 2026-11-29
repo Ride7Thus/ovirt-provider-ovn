@@ -4,4 +4,5 @@
   <description>oVirt provider ovn</description>
   <port protocol="tcp" port="9696"/>
   <port protocol="tcp" port="35357"/>
+  <port protocol="tcp" port="9876"/>
 </service>

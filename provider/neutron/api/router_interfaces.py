@@ -191,6 +191,7 @@ class RouterInterfacesApi(NeutronApiBase):
             ipv6_ra_configs=self._get_ra_configs(subnet),
         )
         self._sync_router_snat(router_id)
+        self._resync_load_balancers()
 
         return RouterInterface(
             id=router_id,
@@ -250,6 +251,7 @@ class RouterInterfacesApi(NeutronApiBase):
                 router_id, port_id, sync_snat=False
             )
         self._sync_router_snat(router_id)
+        self._resync_load_balancers()
         return result
 
     def _delete_router_interface_by_port(
@@ -258,6 +260,7 @@ class RouterInterfacesApi(NeutronApiBase):
         lsp = self.ovn_north.get_lsp(lsp_name=port_id)
         validate.port_is_connected_to_router(lsp)
         self._validate_interface_not_used_by_floatingips(router_id, lsp)
+        self._validate_interface_not_used_by_load_balancers(router_id, lsp)
 
         subnet = self.ovn_north.get_dhcp(lsp_id=lsp.uuid)
         subnet_id = str(subnet.uuid)
@@ -327,6 +330,9 @@ class RouterInterfacesApi(NeutronApiBase):
             lsp = self.ovn_north.get_lsp(lrp=lrp)
             if lsp in network.ports:
                 self._validate_interface_not_used_by_floatingips(
+                    router_id, lsp
+                )
+                self._validate_interface_not_used_by_load_balancers(
                     router_id, lsp
                 )
         for lrp in lr.ports:

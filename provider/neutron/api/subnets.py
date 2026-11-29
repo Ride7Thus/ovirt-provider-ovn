@@ -198,6 +198,7 @@ class SubnetsApi(NeutronApiBase):
         validate.subnet_not_connected_to_router(
             self._get_subnet_gateway_router_id(subnet), subnet_id
         )
+        self._validate_subnet_not_used_by_load_balancers(subnet_id)
         network_id = subnet.external_ids.get(SubnetMapper.OVN_NETWORK_ID)
         network = self.ovn_north.get_ls(ls_id=network_id)
         self.ovn_north.remove_dhcp_options(subnet_id)

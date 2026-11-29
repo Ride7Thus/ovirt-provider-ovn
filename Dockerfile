@@ -1,7 +1,7 @@
 # Standalone ovirt-provider-ovn image.
 #
 # Build:  docker build -t ovirt-provider-ovn .
-# Run:    docker run -d -p 9696:9696 -p 35357:35357 \
+# Run:    docker run -d -p 9696:9696 -p 35357:35357 -p 9876:9876 \
 #             -v /path/to/conf.d:/etc/ovirt-provider-ovn/conf.d:ro \
 #             ovirt-provider-ovn
 #
@@ -46,7 +46,7 @@ RUN cd /build \
 USER ovirt-provider-ovn
 WORKDIR /usr/share/ovirt-provider-ovn
 
-EXPOSE 9696/tcp 35357/tcp
+EXPOSE 9696/tcp 35357/tcp 9876/tcp
 
 # Protocol agnostic, works with both http and https.
 HEALTHCHECK --interval=30s --timeout=3s \

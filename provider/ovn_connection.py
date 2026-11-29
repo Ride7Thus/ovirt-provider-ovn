@@ -20,7 +20,9 @@
 from __future__ import absolute_import
 
 import contextlib
+import logging
 import threading
+import time
 
 import ovs.stream
 import ovsdbapp.backend.ovs_idl.connection
@@ -35,12 +37,22 @@ from handlers.base_handler import ElementNotFoundError
 
 from ovirt_provider_config_common import is_ovn_remote_ssl
 from ovirt_provider_config_common import ovn_remote
+from ovirt_provider_config_common import ovn_sb_remote
 from ovirt_provider_config_common import ssl_key_file
 from ovirt_provider_config_common import ssl_cacert_file
 from ovirt_provider_config_common import ssl_cert_file
 
 _api_impl = None
 _api_impl_lock = threading.Lock()
+
+OVN_SOUTHBOUND = 'OVN_Southbound'
+TABLE_SERVICE_MONITOR = 'Service_Monitor'
+# After a failed attempt, the southbound db is not tried again for this long
+SB_RETRY_INTERVAL = 60
+
+_sb_api = None
+_sb_failed_at = None
+_sb_lock = threading.Lock()
 
 
 def connect():
@@ -59,6 +71,60 @@ def _create_new_connection():
     return OvnNbApiIdlImpl(
         ovsdbapp.backend.ovs_idl.connection.Connection(idl=ovsidl, timeout=100)
     )
+
+
+def connect_sb():
+    """
+    The read-only connection to the southbound db, used for the status of
+    load balancer members. None if it is not configured or not reachable.
+    """
+    global _sb_api, _sb_failed_at
+    remote = ovn_sb_remote()
+    if not remote:
+        return None
+    with _sb_lock:
+        if _sb_api:
+            return _sb_api
+        if (
+            _sb_failed_at is not None
+            and time.monotonic() - _sb_failed_at < SB_RETRY_INTERVAL
+        ):
+            return None
+        try:
+            # imported here: only needed when the southbound db is used
+            from ovsdbapp.schema.ovn_southbound.impl_idl import (
+                OvnSbApiIdlImpl,
+            )
+
+            configure_ssl_connection()
+            idl = ovsdbapp.backend.ovs_idl.connection.OvsdbIdl.from_server(
+                remote, OVN_SOUTHBOUND, helper_tables=[TABLE_SERVICE_MONITOR]
+            )
+            _sb_api = OvnSbApiIdlImpl(
+                ovsdbapp.backend.ovs_idl.connection.Connection(
+                    idl=idl, timeout=10
+                )
+            )
+            _sb_failed_at = None
+        except Exception:
+            logging.exception('Can not connect to the OVN southbound db')
+            _sb_failed_at = time.monotonic()
+            return None
+        return _sb_api
+
+
+def list_service_monitors():
+    """Rows of the southbound Service_Monitor table, None if unavailable."""
+    api = connect_sb()
+    if api is None:
+        return None
+    try:
+        return api.db_list_rows(TABLE_SERVICE_MONITOR).execute(
+            check_error=True
+        )
+    except Exception:
+        logging.exception('Can not read the OVN southbound db')
+        return None
 
 
 def configure_ssl_connection():

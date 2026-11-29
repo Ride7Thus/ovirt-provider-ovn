@@ -40,6 +40,11 @@ neutron-port:: The TCP port where the Networking API will listen. +
 keystone-port:: The TCP port where the Identity API will listen. +
   _default:_ `35357`
 
+octavia-port:: The TCP port where the Load Balancer API (Octavia v2, see
+  `docs/specs/nlb.md`) will listen. `0` disables the API and its entry in the
+  service catalog. +
+  _default:_ `9876`
+
 provider-host:: The hostname of the Networking and Identity API used in the
   URLs returned by the Identity API  +
   _default:_ `localhost`
@@ -54,6 +59,10 @@ openstack-neutron-id:: The id of the neutron endpoint returned by the Identity
 openstack-keystone-id:: The id of the keystone endpoint returned by the
   Identity API +
   _default:_ `00000000000000000000000000000002`
+
+openstack-octavia-id:: The id of the load-balancer endpoint returned by the
+  Identity API +
+  _default:_ `00000000000000000000000000000003`
 
 openstack-tenant-id:: The tenant id returned by the Networking and Identity
   API +
@@ -73,6 +82,14 @@ ovn-remote:: The address used to connect to the OVN Northbound Database server. 
   The address is expected in the following format: +
   `[tcp|ssl]:<ovn central ip>:<north db port, 6641 by default>` +
   _default:_ `tcp:127.0.0.1:6641`
+
+ovn-sb-remote:: The address of the OVN Southbound Database server, read only
+  for the operating status of load balancer members with a health monitor.
+  Without it, monitored members are reported `ONLINE`. Uses the SSL files
+  of `[SSL]` when `ovn-remote` is an ssl address. +
+  The address is expected in the following format: +
+  `[tcp|ssl]:<ovn central ip>:<south db port, 6642 by default>` +
+  _default:_ unset
 
 ### Section [NETWORK]
 This section specifies the default behaviors for Networking API L2 networks.
