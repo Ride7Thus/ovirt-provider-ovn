@@ -61,15 +61,6 @@ same request carries `external_gateway_info`. None of this is in
 To fix, either keep the gateway's route out of `routes` and out of the
 diff, or document in the contract that it is listed and must be sent back.
 
-## Router requests without the envelope fail with 500
-
-`POST /v2.0/routers` and `PUT /v2.0/routers/{id}` read `content['router']`
-directly (`provider/handlers/neutron_routes/routers.py`), so a body without
-the `router` key or invalid JSON is answered with 500 instead of 400. The
-other resources use `get_entity()`, which answers 400.
-
-To fix: use `get_entity(content, 'router')`.
-
 ## OpenAPI check does not cover bodies
 
 `automation/check_openapi.py` only compares paths and methods with the
