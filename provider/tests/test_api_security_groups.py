@@ -19,6 +19,7 @@
 from __future__ import absolute_import
 
 from uuid import UUID
+import contextlib
 import unittest.mock as mock
 import pytest
 from handlers.base_handler import BadRequestError
@@ -38,6 +39,31 @@ from ovntestlib import OvnPortRow
 from ovntestlib import OvnSecurityGroupRow
 from ovn_north_data import OvnNorthData
 from ovn_north_data import extend_call_by_version
+from ovndb.revision_command import BumpSecurityGroupRevisionCommand
+from ovsdbapp.schema.ovn_northbound.commands import PgAclAddCommand
+from neutron.sg_rule_batcher import SecurityGroupRuleBatcher
+
+
+@contextlib.contextmanager
+def _rule_commit_mocks(committed, batching):
+    """Record the commands of each transaction instead of committing."""
+
+    def execute_in_transaction(idl, commands):
+        committed.append(commands)
+        for command in commands:
+            if isinstance(command, PgAclAddCommand):
+                command.result = OvnNorthData.SECURITY_GROUP_RULE_01
+        return [command.result for command in commands]
+
+    batcher = SecurityGroupRuleBatcher(window=0, max_wait=0, max_size=10)
+    with mock.patch(
+        'ovn_connection.execute_in_transaction', execute_in_transaction
+    ), mock.patch(
+        'neutron.api.security_groups.sg_rule_batching', lambda: batching
+    ), mock.patch(
+        'neutron.sg_rule_batcher.get_batcher', lambda: batcher
+    ):
+        yield
 
 
 @mock.patch('ovsdbapp.backend.ovs_idl.connection', autospec=False)
@@ -198,7 +224,8 @@ class TestSecurityGroupsApi(OvnNorthData):
         'ovsdbapp.backend.ovs_idl.command.DbCreateCommand', autospec=False
     )
     @mock.patch(
-        'ovsdbapp.backend.ovs_idl.command.DbSetCommand', autospec=False
+        'ovndb.ovn_security_groups.BumpSecurityGroupRevisionCommand',
+        autospec=False,
     )
     @mock.patch(
         'ovsdbapp.schema.ovn_northbound.commands.PgAclAddCommand.execute',
@@ -241,6 +268,21 @@ class TestSecurityGroupsApi(OvnNorthData):
         )
 
         assert mock_db_update.call_count == 1
+        _, sec_group_id, external_ids = mock_db_update.call_args.args
+        assert sec_group_id == str(OvnNorthData.SECURITY_GROUP_ID)
+        assert (
+            external_ids[SecurityGroupMapper.OVN_SECURITY_GROUP_NAME]
+            == new_name
+        )
+        assert (
+            external_ids[SecurityGroupMapper.OVN_SECURITY_GROUP_DESCRIPTION]
+            == new_description
+        )
+        # the revision is computed inside the transaction, not here
+        assert (
+            SecurityGroupMapper.OVN_SECURITY_GROUP_REV_NUMBER
+            not in external_ids
+        )
 
     @mock.patch(
         'ovsdbapp.backend.ovs_idl.transaction.Transaction.commit',
@@ -309,26 +351,35 @@ class TestSecurityGroupsApi(OvnNorthData):
             ),
         )
 
+    @pytest.mark.parametrize('batching', [True, False])
     @mock.patch(
         'ovsdbapp.schema.ovn_northbound.impl_idl.OvnNbApiIdlImpl.lookup',
         lambda idl, table, uuid: OvnNorthData.SECURITY_GROUP,
     )
-    @mock.patch(
-        'ovsdbapp.schema.ovn_northbound.commands.PgAclAddCommand.execute',
-        lambda cmd, check_error: OvnNorthData.SECURITY_GROUP_RULE_01,
-    )
-    def test_add_security_group_rules(self, mock_connection):
-        ovn_north = NeutronApi(sec_group_support=True)
-        rest_data = SecurityGroupRuleApiInputMaker(
-            'ingress',
-            str(OvnNorthData.SECURITY_GROUP_ID),
-            ether_type='IPv4',
-            protocol='tcp',
-        ).get()
+    def test_add_security_group_rules(self, mock_connection, batching):
+        committed = []
+        with _rule_commit_mocks(committed, batching):
+            ovn_north = NeutronApi(sec_group_support=True)
+            rest_data = SecurityGroupRuleApiInputMaker(
+                'ingress',
+                str(OvnNorthData.SECURITY_GROUP_ID),
+                ether_type='IPv4',
+                protocol='tcp',
+            ).get()
 
-        result = ovn_north.add_security_group_rule(rest_data)
+            result = ovn_north.add_security_group_rule(rest_data)
+
         assert_security_group_rule_equal(
             result, OvnNorthData.SECURITY_GROUP_RULE_01
+        )
+        # the ACL and the revision bump are committed in one transaction
+        assert len(committed) == 1
+        add_command, bump_command = committed[0]
+        assert isinstance(add_command, PgAclAddCommand)
+        assert add_command.direction == 'to-lport'
+        assert isinstance(bump_command, BumpSecurityGroupRevisionCommand)
+        assert str(bump_command.security_group_id) == str(
+            OvnNorthData.SECURITY_GROUP_ID
         )
 
     @mock.patch(
@@ -338,18 +389,26 @@ class TestSecurityGroupsApi(OvnNorthData):
         'ovsdbapp.schema.ovn_northbound.commands.PgAclDelCommand',
         autospec=False,
     )
+    @pytest.mark.parametrize('batching', [True, False])
     def test_delete_security_group_rule(
-        self, mock_delete_rule, mock_ovn_getter, mock_connection
+        self, mock_delete_rule, mock_ovn_getter, mock_connection, batching
     ):
-        mock_ovn_getter.side_effect = [
-            OvnNorthData.SECURITY_GROUP_RULE_01,
-            OvnNorthData.SECURITY_GROUP,
-        ]
-        ovn_north = NeutronApi(sec_group_support=True)
-        ovn_north.delete_security_group_rule(
-            OvnNorthData.SECURITY_GROUP_RULE_ID_01
+        mock_ovn_getter.side_effect = lambda table, uuid: (
+            OvnNorthData.SECURITY_GROUP
+            if table == 'Port_Group'
+            else OvnNorthData.SECURITY_GROUP_RULE_01
         )
+        committed = []
+        with _rule_commit_mocks(committed, batching):
+            ovn_north = NeutronApi(sec_group_support=True)
+            ovn_north.delete_security_group_rule(
+                OvnNorthData.SECURITY_GROUP_RULE_ID_01
+            )
         assert mock_delete_rule.call_count == 1
+        assert len(committed) == 1
+        delete_command, bump_command = committed[0]
+        assert delete_command is mock_delete_rule.return_value
+        assert isinstance(bump_command, BumpSecurityGroupRevisionCommand)
         expected_del_call = extend_call_by_version(
             mock.call(
                 ovn_north.idl,

@@ -479,7 +479,7 @@ class SecurityGroupApiInputMaker(ApiInputMaker):
     ):
         self._name = (SecurityGroupMapper.REST_SEC_GROUP_NAME, name)
         self._description = (
-            SecurityGroupMapper.REST_SEC_GROUP_NAME,
+            SecurityGroupMapper.REST_SEC_GROUP_DESC,
             description,
         )
         self._tenant = (SecurityGroupMapper.REST_TENANT_ID, tenant_id)

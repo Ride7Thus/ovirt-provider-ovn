@@ -91,7 +91,7 @@ def show_security_group_rule(nb_db, content, parameters):
     )
 
 
-@rest(POST, SECURITY_GROUP_RULES, _responses)
+@rest(POST, SECURITY_GROUP_RULES, _responses, serialized=False)
 def post_security_group_rule(nb_db, content, parameters):
     received_sec_group_rule = get_entity(content, 'security_group_rule')
     return Response(
@@ -103,7 +103,7 @@ def post_security_group_rule(nb_db, content, parameters):
     )
 
 
-@rest(DELETE, SECURITY_GROUP_RULE_ENTITY, _responses)
+@rest(DELETE, SECURITY_GROUP_RULE_ENTITY, _responses, serialized=False)
 def delete_security_group_rule(nb_db, content, parameters):
     nb_db.delete_security_group_rule(parameters[SECURITY_GROUP_RULE_ID])
     return Response()

@@ -368,6 +368,59 @@ class OvnNorth(object):
                 )
             )
 
+    def get_remote_security_group(self, remote_group_id):
+        return (
+            self.get_security_group(remote_group_id)
+            if remote_group_id
+            else None
+        )
+
+    def build_add_security_group_rule_command(
+        self,
+        security_group,
+        direction,
+        description=None,
+        ether_type=None,
+        remote_ip_prefix=None,
+        port_min=None,
+        port_max=None,
+        protocol=None,
+        remote_group=None,
+    ):
+        return self._ovn_sec_group_api.create_security_group_rule(
+            security_group,
+            direction,
+            description=description,
+            ether_type=ether_type,
+            ip_prefix=remote_ip_prefix,
+            port_min=port_min,
+            port_max=port_max,
+            protocol=protocol,
+            remote_group=remote_group,
+        )
+
+    def build_delete_security_group_rule_command(self, sec_group_rule):
+        return self._ovn_sec_group_api.delete_security_group_rule(
+            self.get_security_group_id(sec_group_rule),
+            sec_group_rule.direction,
+            sec_group_rule.priority,
+            sec_group_rule.match,
+        )
+
+    def commit_security_group_changes(self, security_group_id, commands):
+        """Apply rule changes of one group in a single OVSDB transaction.
+
+        The group's revision number is bumped once, in the same transaction,
+        whatever the number of commands. Returns the commands' results.
+        """
+        commands = list(commands)
+        ovn_connection.execute_in_transaction(
+            self.idl,
+            commands
+            + [self._ovn_sec_group_api.bump_revision(security_group_id)],
+        )
+        return [command.result for command in commands]
+
     def create_security_group_rule(
         self,
         security_group,
@@ -380,70 +433,33 @@ class OvnNorth(object):
         protocol=None,
         remote_group_id=None,
     ):
-        new_rev_number = self._ovn_sec_group_api.get_bumped_revision_number(
-            security_group
-        )
-        remote_group = (
-            self.get_security_group(remote_group_id)
-            if remote_group_id
-            else None
-        )
-        sec_group_rule_command = (
-            self._ovn_sec_group_api.create_security_group_rule(
-                security_group,
-                direction,
-                description=description,
-                ether_type=ether_type,
-                ip_prefix=remote_ip_prefix,
-                port_min=port_min,
-                port_max=port_max,
-                protocol=protocol,
-                remote_group=remote_group,
-            )
+        remote_group = self.get_remote_security_group(remote_group_id)
+        sec_group_rule_command = self.build_add_security_group_rule_command(
+            security_group,
+            direction,
+            description=description,
+            ether_type=ether_type,
+            remote_ip_prefix=remote_ip_prefix,
+            port_min=port_min,
+            port_max=port_max,
+            protocol=protocol,
+            remote_group=remote_group,
         )
         try:
-            add_sec_group_rule_result = ovn_connection.execute(
-                sec_group_rule_command
+            (add_sec_group_rule_result,) = self.commit_security_group_changes(
+                security_group.uuid, [sec_group_rule_command]
             )
         except RuntimeError as e:
             raise BadRequestError(e)
-
-        sec_group_update_command = self.create_ovn_update_command(
-            ovnconst.TABLE_PORT_GROUP, security_group.uuid
-        )
-
-        sec_group_update_command.add(
-            ovnconst.ROW_PG_EXTERNAL_IDS,
-            {
-                SecurityGroupMapper.OVN_SECURITY_GROUP_REV_NUMBER: new_rev_number  # noqa: E501
-            },
-        ).execute()
 
         return add_sec_group_rule_result, remote_group
 
     def remove_security_group_rule(self, security_group_rule_id):
         sec_group_rule = self.get_security_group_rule(security_group_rule_id)
-        security_group_id = self.get_security_group_id(sec_group_rule)
-        ovn_connection.execute(
-            self._ovn_sec_group_api.delete_security_group_rule(
-                security_group_id,
-                sec_group_rule.direction,
-                sec_group_rule.priority,
-                sec_group_rule.match,
-            )
+        self.commit_security_group_changes(
+            self.get_security_group_id(sec_group_rule),
+            [self.build_delete_security_group_rule_command(sec_group_rule)],
         )
-        sec_group = self.get_security_group(security_group_id)
-        new_rev_number = self._ovn_sec_group_api.get_bumped_revision_number(
-            sec_group
-        )
-        self.create_ovn_update_command(
-            ovnconst.TABLE_PORT_GROUP, security_group_id
-        ).add(
-            ovnconst.ROW_PG_EXTERNAL_IDS,
-            {
-                SecurityGroupMapper.OVN_SECURITY_GROUP_REV_NUMBER: new_rev_number  # noqa: E501
-            },
-        ).execute()
 
     @staticmethod
     def get_security_group_id(sec_group_rule):

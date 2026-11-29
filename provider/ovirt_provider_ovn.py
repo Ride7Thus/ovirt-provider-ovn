@@ -28,6 +28,7 @@ import ssl
 import sys
 import threading
 from http.server import HTTPServer
+from socketserver import ThreadingMixIn
 
 from ovsdbapp.backend.ovs_idl import vlog
 
@@ -136,8 +137,15 @@ def main():
     atexit.register(kill_handler)
 
 
-class HTTPServerIPv6(HTTPServer):
+class HTTPServerIPv6(ThreadingMixIn, HTTPServer):
+    """Handles every request in its own thread.
+
+    Parallel clients (e.g. Terraform) must not wait for each other; see
+    handlers.neutron for how modifying requests are still serialized.
+    """
+
     address_family = socket.AF_INET6
+    daemon_threads = True
 
 
 def _ssl_wrap(server):
