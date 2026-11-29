@@ -25,22 +25,26 @@ PACKAGE_RPM_RELEASE ?= 0.master
 RELEASE_SUFFIX ?=
 
 DIST_FILE=$(NAME)-$(VERSION).tar.gz
+# The provider runs on PYTHON, the driver inside vdsm, on the system python3.
 PYTHON ?= python3
+DRIVER_PYTHON ?= $(PYTHON)
 GET_LIB_PATH_COMMAND='from distutils.sysconfig import get_python_lib; print(get_python_lib())'
 
-PYTHON_LIBS=$(shell $(PYTHON) -c $(GET_LIB_PATH_COMMAND))
+DRIVER_PYTHON_LIBS=$(shell $(DRIVER_PYTHON) -c $(GET_LIB_PATH_COMMAND))
 MKDIR=mkdir -p
 TMPREPOS = tmp.repos
 RPMBUILD_ARGS = --define="_topdir $(shell pwd)/$(TMPREPOS)"
 RPMBUILD_ARGS += $(if $(RELEASE_SUFFIX),--define="release_suffix $(RELEASE_SUFFIX)")
 
 PROVIDER_PYTHON_FILES_DIR=$(DESTDIR)/usr/share/ovirt-provider-ovn/
-DRIVER_CONFIG_PYTHON_FILES_DIR=$(DESTDIR)$(PYTHON_LIBS)
+DRIVER_CONFIG_PYTHON_FILES_DIR=$(DESTDIR)$(DRIVER_PYTHON_LIBS)
 SHELL := bash
 
 compile:
-	$(PYTHON) -m compileall .
-	$(PYTHON) -O -m compileall .
+	$(PYTHON) -m compileall provider
+	$(PYTHON) -O -m compileall provider
+	$(DRIVER_PYTHON) -m compileall driver
+	$(DRIVER_PYTHON) -O -m compileall driver
 
 install_provider_python_files: compile
 	for file in $(shell find provider/ -not \( -path provider/integration-tests -prune \) -not \( -path provider/tests -prune \) -regex ".*\.py[co]?"); do \
@@ -49,7 +53,7 @@ install_provider_python_files: compile
 
 replace_driver_shebangs:
 	for file in $(shell find driver/vdsm_hooks -regex ".*\.py[co]?"); do \
-		sed -ie 's+#!/usr/bin/python2+#!$(PYTHON)+' $$file; \
+		sed -ie 's+#!/usr/bin/python2+#!$(DRIVER_PYTHON)+' $$file; \
 	done
 
 install_driver_config_tool: compile
@@ -127,7 +131,7 @@ rpm: dist
 	rpmbuild $(RPMBUILD_ARGS) -ts $(DIST_FILE)
 	rpmbuild $(RPMBUILD_ARGS) --rebuild $(TMPREPOS)/SRPMS/*.src.rpm
 
-check: flake8 black
+check: flake8 black openapi
 
 black:
 	tox -e black
@@ -136,6 +140,10 @@ black:
 flake8:
 	tox -e flake8
 	@echo 'FLAKE8 test passed.'
+
+openapi:
+	tox -e openapi
+	@echo 'OpenAPI contract check passed.'
 
 unittest:
 	cd provider; $(PYTHON) -m pytest tests/

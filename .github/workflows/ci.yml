@@ -7,63 +7,102 @@ on:
     branches:
       - master
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   EXPORT_DIR: exported-artifacts
+
 jobs:
+  # Style, pylint and coverage do not depend on the distribution.
   check:
     runs-on: ubuntu-latest
-    container: quay.io/ovirt/ovirt-provider-ovn-tests:${{ matrix.tag }}
-    strategy:
-      matrix:
-        tag: [ centos-9, centos-10, almalinux-9, almalinux-10 ]
-    steps:
-    - uses: actions/checkout@v7
-    - name: Run check
-      run: make check
-
-  unit-tests:
-    runs-on: ubuntu-latest
-    container: quay.io/ovirt/ovirt-provider-ovn-tests:${{ matrix.tag }}
-    strategy:
-      matrix:
-        tag: [ centos-9, centos-10, almalinux-9, almalinux-10 ]
     steps:
       - uses: actions/checkout@v7
-      - name: Run unit tests
-        run: make unittest
-
-  lint:
-    runs-on: ubuntu-latest
-    container: quay.io/ovirt/ovirt-provider-ovn-tests:${{ matrix.tag }}
-    strategy:
-      matrix:
-        tag: [ centos-9, centos-10, almalinux-9, almalinux-10 ]
-    steps:
-      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install tox
+        run: python -m pip install tox
+      - name: Run style checks
+        run: make check
       - name: Run lint
         run: make lint
-
-  coverage:
-    runs-on: ubuntu-latest
-    container: quay.io/ovirt/ovirt-provider-ovn-tests:${{ matrix.tag }}
-    strategy:
-      matrix:
-        tag: [ centos-9, centos-10, almalinux-9, almalinux-10 ]
-    steps:
-      - uses: actions/checkout@v7
       - name: Run coverage
         run: make coverage
 
+  python312-deps:
+    uses: ./.github/workflows/python312-deps.yml
+
+  # Unit tests on every target distribution, with the Python 3.12 stack the
+  # provider RPM runs on there.
+  unit-tests:
+    name: unit-tests (${{ matrix.name }})
+    needs: python312-deps
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: rockylinux-8
+            el: '8'
+            image: quay.io/rockylinux/rockylinux:8
+          - name: almalinux-8
+            el: '8'
+            image: quay.io/almalinuxorg/almalinux:8
+          - name: rockylinux-9
+            el: '9'
+            image: quay.io/rockylinux/rockylinux:9
+          - name: almalinux-9
+            el: '9'
+            image: quay.io/almalinuxorg/almalinux:9
+          - name: centos-stream-9
+            el: '9'
+            image: quay.io/centos/centos:stream9
+          - name: almalinux-10
+            el: '10'
+            image: quay.io/almalinuxorg/almalinux:10
+          - name: centos-stream-10
+            el: '10'
+            image: quay.io/centos/centos:stream10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download python3.12 deps
+        if: matrix.el != '10'
+        uses: actions/download-artifact@v7
+        with:
+          name: python312-deps-el${{ matrix.el }}
+          path: exported-deps
+      - name: Install test dependencies
+        run: automation/install_test_deps.sh ${{ matrix.el != '10' && 'exported-deps' || '' }}
+      - name: Run unit tests
+        run: make unittest PYTHON="$(automation/provider_python.sh)"
+
   integration-tests:
+    needs: python312-deps
     env:
       RUN_INTEG_TESTS: 1
       IMAGE_TAG: ${{ matrix.tag }}
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         tag: [ centos-9, centos-10, almalinux-9, almalinux-10 ]
     steps:
       - uses: actions/checkout@v7
+      # The provider images are el9 or el10, see install_python312_deps in
+      # automation/create_it_env.sh.
+      - name: Download python3.12 deps
+        uses: actions/download-artifact@v7
+        with:
+          name: python312-deps-el9
+          path: exported-deps/el9
       - name: Install dependencies
         run: |
           sudo apt update

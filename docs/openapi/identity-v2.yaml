@@ -1,0 +1,306 @@
+openapi: 3.1.0
+info:
+  title: ovirt-provider-ovn Identity API
+  version: '2.0'
+  summary: The subset of the OpenStack Identity API v2.0 served by ovirt-provider-ovn.
+  description: |
+    The identity service of ovirt-provider-ovn. It issues the tokens the
+    Networking API (`network-v2.yaml`) expects in the `X-Auth-Token` header,
+    and implements just enough of the OpenStack Identity API v2.0 for
+    OpenStack clients and oVirt Engine.
+
+    Credentials are checked by the authentication plugin set in the
+    provider configuration (`[AUTH] auth-plugin`), by default against
+    oVirt Engine SSO.
+
+    The server drops the first path segment and does not check it, and
+    ignores a `.json` suffix, as the Networking API does. Clients use
+    `/v2.0`, as written in this document.
+  license:
+    name: GPL-2.0-or-later
+    url: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+
+servers:
+  - url: '{scheme}://{host}:{port}/v2.0'
+    variables:
+      scheme:
+        default: https
+        enum: [http, https]
+        description: https when `[SSL] https-enabled` is set in the provider configuration.
+      host:
+        default: localhost
+      port:
+        default: '35357'
+        description: '`[PROVIDER] keystone-port` in the provider configuration.'
+
+paths:
+  /:
+    get:
+      operationId: listVersions
+      summary: List API versions
+      responses:
+        '200':
+          description: The single supported API version.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Versions'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /tokens:
+    post:
+      operationId: createToken
+      summary: Get a token
+      description: |
+        Exchanges a user name and password for a token, or checks an existing
+        token. Answered with 200, not 201, as the Identity API v2.0
+        specifies.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [auth]
+              properties:
+                auth:
+                  oneOf:
+                    - $ref: '#/components/schemas/PasswordAuth'
+                    - $ref: '#/components/schemas/TokenAuth'
+            examples:
+              password:
+                value:
+                  auth:
+                    passwordCredentials:
+                      username: admin@internal
+                      password: secret
+      responses:
+        '200':
+          description: The token and the service catalog.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Access'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '502':
+          $ref: '#/components/responses/Error'
+        '504':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /tenants:
+    get:
+      operationId: listTenants
+      summary: List tenants
+      description: Always the single tenant from the provider configuration. No token is needed.
+      responses:
+        '200':
+          description: The tenant.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tenants]
+                properties:
+                  tenants:
+                    type: array
+                    minItems: 1
+                    maxItems: 1
+                    items:
+                      $ref: '#/components/schemas/Tenant'
+        default:
+          $ref: '#/components/responses/Error'
+
+components:
+  responses:
+    Error:
+      description: |
+        An error. 400 for an invalid request body, 401 or 403 for rejected
+        credentials or an invalid token, 502 and 504 when the authentication
+        backend fails or times out.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [message, code, title]
+          properties:
+            message:
+              type: string
+            code:
+              type: integer
+            title:
+              type: string
+
+    Versions:
+      type: object
+      required: [versions]
+      properties:
+        versions:
+          type: array
+          items:
+            type: object
+            required: [id, status, links]
+            properties:
+              id:
+                type: string
+                const: v2.0
+              status:
+                type: string
+                const: CURRENT
+              links:
+                type: array
+                items:
+                  type: object
+                  required: [href, rel]
+                  properties:
+                    href:
+                      type: string
+                      format: uri
+                    rel:
+                      type: string
+
+    PasswordAuth:
+      type: object
+      required: [passwordCredentials]
+      properties:
+        passwordCredentials:
+          type: object
+          required: [username, password]
+          properties:
+            username:
+              type: string
+              description: The user and its profile, for example `admin@internal`.
+            password:
+              type: string
+              format: password
+        tenantName:
+          type: string
+          description: Accepted and ignored.
+
+    TokenAuth:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: object
+          required: [id]
+          properties:
+            id:
+              type: string
+        tenantName:
+          type: string
+          description: Accepted and ignored.
+
+    Endpoint:
+      type: object
+      required: [adminURL, internalURL, publicURL, region, id]
+      properties:
+        adminURL:
+          type: string
+          format: uri
+        internalURL:
+          type: string
+          format: uri
+        publicURL:
+          type: string
+          format: uri
+        region:
+          type: string
+        id:
+          type: string
+
+    Service:
+      type: object
+      required: [endpoints, endpoints_links, type, name]
+      properties:
+        endpoints:
+          type: array
+          items:
+            $ref: '#/components/schemas/Endpoint'
+        endpoints_links:
+          type: array
+          maxItems: 0
+        type:
+          type: string
+          enum: [network, identity, compute]
+        name:
+          type: string
+          enum: [neutron, keystone, nova]
+
+    Access:
+      type: object
+      required: [access]
+      properties:
+        access:
+          type: object
+          required: [token, user, serviceCatalog]
+          properties:
+            token:
+              type: object
+              required: [id, expires]
+              properties:
+                id:
+                  type: string
+                  description: Send it in the `X-Auth-Token` header of Networking API requests.
+                expires:
+                  type: [string, 'null']
+                  format: date-time
+                  description: null when `[AUTH] auth-token-timeout` is 0, meaning the token does not expire on the provider side.
+            user:
+              type: object
+              description: Always the same fixed admin user, whoever logged in.
+              required: [username, roles_links, id, roles, name]
+              properties:
+                username:
+                  type: string
+                  const: admin
+                name:
+                  type: string
+                  const: admin
+                id:
+                  type: string
+                roles_links:
+                  type: array
+                  maxItems: 0
+                roles:
+                  type: array
+                  items:
+                    type: object
+                    required: [name]
+                    properties:
+                      name:
+                        type: string
+            serviceCatalog:
+              type: array
+              description: The network (this provider), identity and compute services.
+              items:
+                $ref: '#/components/schemas/Service'
+
+    Tenant:
+      type: object
+      required: [id, name, description, enabled]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        enabled:
+          type: boolean
+          const: true

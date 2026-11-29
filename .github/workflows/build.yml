@@ -10,7 +10,11 @@ on:
   workflow_dispatch:
 
 jobs:
+  python312-deps:
+    uses: ./.github/workflows/python312-deps.yml
+
   build:
+    needs: python312-deps
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -18,32 +22,55 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: rockylinux-8
+            el: '8'
+            shortcut: el8-rocky
+            image: quay.io/rockylinux/rockylinux:8
+          - name: almalinux-8
+            el: '8'
+            shortcut: el8-alma
+            image: quay.io/almalinuxorg/almalinux:8
+          - name: rockylinux-9
+            el: '9'
+            shortcut: el9-rocky
+            image: quay.io/rockylinux/rockylinux:9
           - name: almalinux-9
-            shortcut: el9
-            container-name: almalinux9
-          - name: almalinux-10
-            shortcut: el10
-            container-name: almalinux10
+            el: '9'
+            shortcut: el9-alma
+            image: quay.io/almalinuxorg/almalinux:9
           - name: centos-stream-9
+            el: '9'
             shortcut: el9s
-            container-name: el9stream
+            image: quay.io/centos/centos:stream9
+          - name: almalinux-10
+            el: '10'
+            shortcut: el10-alma
+            image: quay.io/almalinuxorg/almalinux:10
           - name: centos-stream-10
+            el: '10'
             shortcut: el10s
-            container-name: el10stream
+            image: quay.io/centos/centos:stream10
 
     name: Build on ${{ matrix.name }}
     container:
-      image: quay.io/ovirt/buildcontainer:${{ matrix.container-name }}
+      image: ${{ matrix.image }}
 
     steps:
+      # git must be present before checkout, otherwise actions/checkout
+      # falls back to the REST API and the tree has no .git for make.
+      - name: Install dnf dependencies
+        run: >-
+          dnf install -y findutils git make rpm-build
+          python3-devel python3-setuptools systemd
+          ${{ matrix.el != '10' && 'python3.12' || '' }}
+
       - name: Checkout sources
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Mark repository as safe
         run: git config --global --add safe.directory "$(pwd)"
-
-      - name: Install dnf dependencies
-        run: dnf install -y git make rpm-build python3-devel python3-setuptools systemd
 
       - name: Set build environment
         run: |
@@ -61,11 +88,37 @@ jobs:
       - name: Build RPM
         run: make -j rpm
 
+      - name: Check built RPMs
+        run: |
+          rpm -qp --requires tmp.repos/RPMS/noarch/*.rpm
+          rpm -qlp tmp.repos/RPMS/noarch/*.rpm
+
+      - name: Download python3.12 deps
+        if: matrix.el != '10'
+        uses: actions/download-artifact@v7
+        with:
+          name: python312-deps-el${{ matrix.el }}
+          path: exported-deps
+
+      # Installs the RPMs without their OVS daemon dependencies, which the
+      # el8 repositories no longer have, and checks that the provider
+      # imports on the Python it runs on.
+      - name: Check that the installed provider imports
+        run: |
+          automation/install_test_deps.sh ${{ matrix.el != '10' && 'exported-deps' || '' }}
+          rpm -i --nodeps tmp.repos/RPMS/noarch/*.rpm
+          cd /usr/share/ovirt-provider-ovn
+          "$("$GITHUB_WORKSPACE"/automation/provider_python.sh)" -c \
+            'import ovirt_provider_ovn, neutron.neutron_api, scripts.remove_chassis'
+
       - name: Collect artifacts
         run: |
           mkdir -p exported-artifacts
           find tmp.repos -iname \*rpm -exec mv "{}" exported-artifacts/ \;
           mv ./*tar.gz exported-artifacts/
+          if [[ -d exported-deps ]]; then
+            cp exported-deps/*.rpm exported-artifacts/
+          fi
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
@@ -73,10 +126,14 @@ jobs:
           name: rpm-${{ matrix.shortcut }}
           path: exported-artifacts
 
+  # Publishing to the oVirt COPR needs the oVirt organization secrets, so it
+  # only runs in the upstream repository, not in forks.
   publish-rpms:
     permissions:
       artifact-metadata: read
     needs: build
-    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    if: >-
+      github.repository_owner == 'oVirt' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     uses: ovirt/ovirt-workflows/.github/workflows/publish-rpms.yml@main
     secrets: inherit
