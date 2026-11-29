@@ -1475,6 +1475,10 @@ components:
             - type: 'null'
         routes:
           type: array
+          description: |
+            The static routes set by the client. The default route that an
+            external gateway adds (`0.0.0.0/0` or `::/0` via the gateway
+            subnet's gateway) is not listed.
           items:
             $ref: '#/components/schemas/Route'
 
@@ -1490,6 +1494,11 @@ components:
           $ref: '#/components/schemas/ExternalGatewayInfoRequest'
         routes:
           type: array
+          description: |
+            Replaces the static routes set by the client. The default route
+            of the external gateway is kept, and a router with an external
+            gateway (one it has or one in the same request) can not get a
+            default route here: that is answered with 400.
           items:
             $ref: '#/components/schemas/Route'
 

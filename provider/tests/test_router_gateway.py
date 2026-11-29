@@ -30,8 +30,11 @@ from handlers.base_handler import ConflictError
 from neutron.mappers.base import RestDataError
 from neutron.neutron_api import NeutronApi
 from neutron.mappers.routers import RemoveRouterInterfaceMapper
+from neutron.mappers.routers import Router
 from neutron.mappers.routers import RouterMapper
 from neutron.mappers.subnets import SubnetMapper
+from ovntestlib import OvnRouterRow
+from ovntestlib import StaticRouteRow
 
 Lr = namedtuple('Lr', ['uuid', 'name', 'ports', 'external_ids'])
 Lrp = namedtuple('Lrp', ['uuid', 'name', 'networks'])
@@ -244,3 +247,82 @@ class TestExternalGatewayWithoutAddress(object):
             None,
         )
         api.ovn_north.get_dhcp.assert_not_called()
+
+
+USER_ROUTE = StaticRouteRow('192.168.50.0/24', '10.0.0.254')
+GW_ROUTE = StaticRouteRow(ovnconst.DEFAULT_ROUTE4, '172.16.0.1')
+
+
+def make_router_lr(static_routes, gateway=True):
+    external_ids = (
+        {RouterMapper.OVN_ROUTER_GATEWAY_PORT: GW_LSP_NAME} if gateway else {}
+    )
+    return OvnRouterRow(
+        ROUTER_ID,
+        'r1',
+        external_ids=external_ids,
+        static_routes=list(static_routes),
+    )
+
+
+class TestGatewayDefaultRoute(object):
+    def test_routes_do_not_list_the_gateway_route(self):
+        lr = make_router_lr([USER_ROUTE, GW_ROUTE])
+        rest = RouterMapper.row2rest(
+            Router(lr, GW_NETWORK_ID, GW_SUBNET_ID, '172.16.0.2')
+        )
+        assert rest['routes'] == [
+            {'destination': '192.168.50.0/24', 'nexthop': '10.0.0.254'}
+        ]
+
+    def test_routes_list_a_default_route_without_gateway(self):
+        lr = make_router_lr([GW_ROUTE], gateway=False)
+        rest = RouterMapper.row2rest(Router(lr, None, None, None))
+        assert rest['routes'] == [
+            {'destination': ovnconst.DEFAULT_ROUTE4, 'nexthop': '172.16.0.1'}
+        ]
+
+    def _update_routes(self, lr, routes):
+        api = make_api()
+        api.ovn_north.get_lr.return_value = lr
+        api._sync_router_snat = mock.Mock()
+        api.get_router = mock.Mock()
+        api.update_router({'name': 'r1', 'routes': routes}, ROUTER_ID)
+        return api
+
+    def test_put_routes_keeps_the_gateway_route(self):
+        lr = make_router_lr([USER_ROUTE, GW_ROUTE])
+        api = self._update_routes(
+            lr, [{'destination': '192.168.60.0/24', 'nexthop': '10.0.0.253'}]
+        )
+        api.ovn_north.remove_static_route.assert_called_once_with(
+            lr, '192.168.50.0/24'
+        )
+        api.ovn_north.add_route.assert_called_once_with(
+            ROUTER_ID, '192.168.60.0/24', '10.0.0.253'
+        )
+
+    def test_put_empty_routes_keeps_the_gateway_route(self):
+        lr = make_router_lr([GW_ROUTE])
+        api = self._update_routes(lr, [])
+        api.ovn_north.remove_static_route.assert_not_called()
+
+    def test_put_default_route_on_a_router_with_gateway(self):
+        lr = make_router_lr([GW_ROUTE])
+        with pytest.raises(BadRequestError):
+            self._update_routes(
+                lr,
+                [
+                    {
+                        'destination': ovnconst.DEFAULT_ROUTE4,
+                        'nexthop': '172.16.0.254',
+                    }
+                ],
+            )
+
+    def test_put_routes_without_gateway_replaces_a_default_route(self):
+        lr = make_router_lr([GW_ROUTE], gateway=False)
+        api = self._update_routes(lr, [])
+        api.ovn_north.remove_static_route.assert_called_once_with(
+            lr, ovnconst.DEFAULT_ROUTE4
+        )

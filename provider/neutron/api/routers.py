@@ -165,15 +165,25 @@ class RoutersApi(NeutronApiBase):
                 gateway_ip, gateway_subnet, network_id
             )
 
+        has_gateway = bool(
+            network_id
+            or lr.external_ids.get(RouterMapper.OVN_ROUTER_GATEWAY_PORT)
+        )
         if routes is not None:
-            # NOTE: we only validate default route and external gateway being
-            # both present for the rest difinition. We overwrite existing
-            # external gateway if a new default route is specified in rest
-            # request
-            validate.no_default_gateway_in_routes(network_id, routes)
+            # The default route of the gateway is not one of the routes the
+            # client sets: it is not listed, a PUT does not remove it, and
+            # a router with a gateway can not get another default route.
+            validate.no_default_gateway_in_routes(has_gateway, routes)
 
             added_routes, removed_routes = ip_utils.diff_routes(
-                routes, lr.static_routes
+                routes,
+                (
+                    ip_utils.without_gateway_routes(lr.static_routes)
+                    if lr.external_ids.get(
+                        RouterMapper.OVN_ROUTER_GATEWAY_PORT
+                    )
+                    else lr.static_routes
+                ),
             )
 
             for destination in removed_routes:

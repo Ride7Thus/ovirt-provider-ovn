@@ -22,20 +22,6 @@ To fix:
 - Check that the provider code still works with 3.x, not only the tests.
 - Remove the `ovsdbapp<3` pin from `tox.ini`.
 
-## The gateway's default route is listed in routes and replaced by PUT
-
-With an external gateway the provider adds a default route (`0.0.0.0/0` via
-the gateway subnet's gateway) as a static route of the logical router. It is
-returned in `routes`, and `PUT /v2.0/routers/{id}` with `routes` replaces the
-static routes with the given list (`ip_utils.diff_routes()`), so a client
-that sends only "its" routes removes the router's default route. The check
-that a default route and a gateway do not go together only runs when the
-same request carries `external_gateway_info`. None of this is in
-`network-v2.yaml`.
-
-To fix, either keep the gateway's route out of `routes` and out of the
-diff, or document in the contract that it is listed and must be sent back.
-
 ## OpenAPI check does not cover bodies
 
 `automation/check_openapi.py` only compares paths and methods with the

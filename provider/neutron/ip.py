@@ -218,6 +218,21 @@ def get_subnet_gateway(subnet):
     )
 
 
+def is_default_route(prefix):
+    return prefix in (ovnconst.DEFAULT_ROUTE4, ovnconst.DEFAULT_ROUTE6)
+
+
+def without_gateway_routes(db_routes):
+    """
+    The static routes of a router with an external gateway, without the
+    default route the gateway added. A default route can not be set
+    together with a gateway, so a default route is the gateway's.
+    """
+    return [
+        route for route in db_routes if not is_default_route(route.ip_prefix)
+    ]
+
+
 def get_default_route(subnet):
     return (
         ovnconst.DEFAULT_ROUTE4

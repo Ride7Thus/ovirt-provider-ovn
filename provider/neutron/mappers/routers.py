@@ -19,6 +19,7 @@
 from __future__ import absolute_import
 
 from collections import namedtuple
+import neutron.ip as ip_utils
 from ovirt_provider_config_common import tenant_id
 from handlers.base_handler import MethodNotAllowedError
 from neutron.mappers.base import Mapper
@@ -151,8 +152,12 @@ class RouterMapper(Mapper):
             RouterMapper.REST_ROUTER_EXTERNAL_GATEWAY_INFO: RouterMapper._get_external_gateway_from_row(  # noqa: E501
                 router
             ),
+            # The default route of the external gateway belongs to the
+            # gateway, not to the routes a client sets, as in neutron.
             RouterMapper.REST_ROUTER_ROUTES: RouterMapper._get_routes_from_row(
-                row.static_routes
+                ip_utils.without_gateway_routes(row.static_routes)
+                if router.ext_gw_ls_id
+                else row.static_routes
             ),
         }
 
