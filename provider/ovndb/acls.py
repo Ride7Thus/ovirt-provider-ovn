@@ -261,7 +261,7 @@ def get_acl_external_ids(
         ] = protocol
     if description:
         rule_external_id_data[
-            SecurityGroupRuleMapper.REST_SEC_GROUP_RULE_DESCRIPTION
+            SecurityGroupRuleMapper.OVN_SEC_GROUP_RULE_DESCRIPTION
         ] = description
     if remote_group_id:
         rule_external_id_data[

@@ -22,6 +22,7 @@ import os
 import pytest
 
 from lib.ansiblelib import get_playbook
+from lib.api_lib import get_entity
 from lib.api_lib import get_port_by_name
 from lib.api_lib import update_and_assert
 from lib.api_lib import SecurityGroup
@@ -225,3 +226,26 @@ def _update_port_security(port_uuid, port_security_value, security_groups):
         }
     }
     update_and_assert('ports', port_uuid, update_port_data)
+
+
+def test_security_group_rule_description_is_read_back():
+    with SecurityGroup('described_group', 'rules with descriptions') as group:
+        with SecurityGroupRule(
+            group.id,
+            'ingress',
+            'IPv4',
+            protocol='tcp',
+            description='web traffic',
+        ) as rule:
+            stored = get_entity('security-group-rules', rule.id)
+            assert stored['security_group_rule']['description'] == (
+                'web traffic'
+            )
+            listed = [
+                r
+                for r in get_entity('security-groups', group.id)[
+                    'security_group'
+                ]['security_group_rules']
+                if r['id'] == rule.id
+            ]
+            assert listed[0]['description'] == 'web traffic'

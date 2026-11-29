@@ -237,6 +237,8 @@ class SecurityGroupRuleMapper(Mapper):
     OVN_SEC_GROUP_RULE_IP_PREFIX = 'ovirt_ip_prefix'
     OVN_SEC_GROUP_RULE_SEC_GROUP_ID = 'ovirt_port_group_id'
     OVN_SEC_GROUP_RULE_DESCRIPTION = 'ovirt_rule_description'
+    # Rules created by older versions keep the description under this key.
+    OVN_SEC_GROUP_RULE_DESCRIPTION_OLD = 'description'
     OVN_SEC_GROUP_RULE_REMOTE_GROUP_ID = 'ovirt_remote_group_id'
 
     _mandatory_add_data = {
@@ -291,6 +293,17 @@ class SecurityGroupRuleMapper(Mapper):
             rule.external_ids,
             SecurityGroupRuleMapper.optional_attr_ext_id_mapper,
         )
+        if (
+            optional_rest_values[
+                SecurityGroupRuleMapper.REST_SEC_GROUP_RULE_DESCRIPTION
+            ]
+            is None
+        ):
+            optional_rest_values[
+                SecurityGroupRuleMapper.REST_SEC_GROUP_RULE_DESCRIPTION
+            ] = rule.external_ids.get(
+                SecurityGroupRuleMapper.OVN_SEC_GROUP_RULE_DESCRIPTION_OLD
+            )
         port_max = optional_rest_values[
             SecurityGroupRuleMapper.REST_SEC_GROUP_RULE_PORT_RANGE_MAX
         ]

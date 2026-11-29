@@ -84,20 +84,6 @@ same request carries `external_gateway_info`. None of this is in
 To fix, either keep the gateway's route out of `routes` and out of the
 diff, or document in the contract that it is listed and must be sent back.
 
-## Security group rule descriptions are lost
-
-A rule created with a `description` comes back with `description: null` from
-create, show and list. `get_acl_external_ids()` in `provider/ovndb/acls.py`
-stores it in the ACL's `external_ids` under
-`SecurityGroupRuleMapper.REST_SEC_GROUP_RULE_DESCRIPTION` (`description`),
-while the mapper reads `OVN_SEC_GROUP_RULE_DESCRIPTION`
-(`ovirt_rule_description`). The unit tests mock both sides, so they agree
-with each other but not with OVN.
-
-To fix: store under `OVN_SEC_GROUP_RULE_DESCRIPTION`, read the old
-`description` key as a fallback for existing ACLs, and add an integration test
-that reads a description back.
-
 ## Router requests without the envelope fail with 500
 
 `POST /v2.0/routers` and `PUT /v2.0/routers/{id}` read `content['router']`
