@@ -29,6 +29,7 @@ from neutron.mappers.ports import PortMapper
 from neutron.mappers.security_groups import SecurityGroup
 from neutron.mappers.security_groups import SecurityGroupRule
 from neutron.mappers.security_groups import SecurityGroupMapper
+from neutron.mappers.security_groups import SecurityGroupRuleMapper
 from neutron.neutron_api import NeutronApi
 from ovirt_provider_config_common import tenant_id
 from ovntestlib import assert_security_group_equal
@@ -282,6 +283,42 @@ class TestSecurityGroupsApi(OvnNorthData):
         assert (
             SecurityGroupMapper.OVN_SECURITY_GROUP_REV_NUMBER
             not in external_ids
+        )
+
+    @mock.patch(
+        'ovsdbapp.schema.ovn_northbound.impl_idl.OvnNbApiIdlImpl.lookup',
+        lambda idl, table, uuid: OvnNorthData.SECURITY_GROUP,
+    )
+    @mock.patch(
+        'ovsdbapp.backend.ovs_idl.transaction.Transaction.commit',
+        lambda x: OvnNorthData.SECURITY_GROUP,
+        [],
+    )
+    @mock.patch(
+        'ovndb.ovn_security_groups.BumpSecurityGroupRevisionCommand',
+        autospec=False,
+    )
+    @mock.patch(
+        'ovsdbapp.backend.ovs_idl.command.DbListCommand.execute',
+        lambda command, check_error: [],
+    )
+    def test_update_security_group_without_name(
+        self, mock_db_update, mock_connection
+    ):
+        ovn_north = NeutronApi(sec_group_support=True)
+        new_description = 'only the description changes'
+
+        ovn_north.update_security_group(
+            {SecurityGroupMapper.REST_SEC_GROUP_DESC: new_description},
+            str(OvnNorthData.SECURITY_GROUP_ID),
+        )
+
+        assert mock_db_update.call_count == 1
+        _, _, external_ids = mock_db_update.call_args[0]
+        assert SecurityGroupMapper.OVN_SECURITY_GROUP_NAME not in external_ids
+        assert (
+            external_ids[SecurityGroupMapper.OVN_SECURITY_GROUP_DESCRIPTION]
+            == new_description
         )
 
     @mock.patch(
@@ -551,17 +588,46 @@ class TestSecurityGroupsApi(OvnNorthData):
             ex.value
         )
 
-    def test_sec_group_rules_ip_prefix_requires_ethertype(
-        self, mock_connection
+    @pytest.mark.parametrize(
+        'ip_prefix,ether_type',
+        [
+            ('192.168.14.0/24', None),
+            ('192.168.14.0/24', 'IPv4'),
+            ('fd00:14::/64', 'IPv6'),
+        ],
+    )
+    def test_sec_group_rules_ip_prefix_ethertype_matches(
+        self, mock_connection, ip_prefix, ether_type
+    ):
+        rest_data = SecurityGroupRuleApiInputMaker(
+            'ingress',
+            OvnNorthData.SECURITY_GROUP_ID,
+            ether_type=ether_type,
+            ip_prefix=ip_prefix,
+        ).get()
+        # ethertype defaults to IPv4, as when the rule is stored
+        SecurityGroupRuleMapper.validate_add_rest_input(rest_data)
+
+    @pytest.mark.parametrize(
+        'ip_prefix,ether_type,reported',
+        [
+            ('fd00:14::/64', None, 'IPv4'),
+            ('192.168.14.0/24', 'IPv6', 'IPv6'),
+        ],
+    )
+    def test_sec_group_rules_ip_prefix_ethertype_conflict(
+        self, mock_connection, ip_prefix, ether_type, reported
     ):
         ovn_north = NeutronApi(sec_group_support=True)
-        ip_prefix = '192.168.14.0/24'
         rest_data = SecurityGroupRuleApiInputMaker(
-            'ingress', OvnNorthData.SECURITY_GROUP_ID, ip_prefix=ip_prefix
+            'ingress',
+            OvnNorthData.SECURITY_GROUP_ID,
+            ether_type=ether_type,
+            ip_prefix=ip_prefix,
         ).get()
 
         with pytest.raises(BadRequestError) as exception:
             ovn_north.add_security_group_rule(rest_data)
         assert 'Conflicting value ethertype {} for CIDR {}'.format(
-            None, ip_prefix
+            reported, ip_prefix
         ) == str(exception.value)

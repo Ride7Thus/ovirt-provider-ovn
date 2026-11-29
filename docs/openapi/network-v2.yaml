@@ -1400,7 +1400,34 @@ components:
 
     ExternalGatewayInfo:
       type: object
-      required: [network_id, external_fixed_ips]
+      required: [network_id, enable_snat, external_fixed_ips]
+      properties:
+        network_id:
+          $ref: '#/components/schemas/Uuid'
+        enable_snat:
+          type: boolean
+        external_fixed_ips:
+          type: array
+          minItems: 1
+          maxItems: 1
+          items:
+            type: object
+            required: [subnet_id, ip_address]
+            properties:
+              subnet_id:
+                $ref: '#/components/schemas/Uuid'
+              ip_address:
+                type: string
+
+    ExternalGatewayInfoRequest:
+      type: object
+      description: |
+        The gateway's address is taken from the subnet of the network when
+        `external_fixed_ips`, its `subnet_id` or its `ip_address` are left
+        out or null, as in neutron: the network's subnet, and the first
+        free address of it. A PUT that sends the router's current network
+        again without an address keeps the current address.
+      required: [network_id]
       properties:
         network_id:
           $ref: '#/components/schemas/Uuid'
@@ -1413,7 +1440,6 @@ components:
           maxItems: 1
           items:
             type: object
-            required: [subnet_id, ip_address]
             properties:
               subnet_id:
                 type: [string, 'null']
@@ -1449,6 +1475,10 @@ components:
             - type: 'null'
         routes:
           type: array
+          description: |
+            The static routes set by the client. The default route that an
+            external gateway adds (`0.0.0.0/0` or `::/0` via the gateway
+            subnet's gateway) is not listed.
           items:
             $ref: '#/components/schemas/Route'
 
@@ -1461,9 +1491,14 @@ components:
           type: boolean
           default: true
         external_gateway_info:
-          $ref: '#/components/schemas/ExternalGatewayInfo'
+          $ref: '#/components/schemas/ExternalGatewayInfoRequest'
         routes:
           type: array
+          description: |
+            Replaces the static routes set by the client. The default route
+            of the external gateway is kept, and a router with an external
+            gateway (one it has or one in the same request) can not get a
+            default route here: that is answered with 400.
           items:
             $ref: '#/components/schemas/Route'
 
@@ -1687,10 +1722,7 @@ components:
     SecurityGroupUpdate:
       type: object
       additionalProperties: false
-      description: |
-        `name` is required: an update without it fails with 500 (see
-        BACKLOG.md), although only the two attributes below are accepted.
-      required: [name]
+      description: Attributes left out keep their current value.
       properties:
         name:
           type: string
@@ -1759,7 +1791,9 @@ components:
           allOf:
             - $ref: '#/components/schemas/Ethertype'
           default: IPv4
-          description: Must match the IP version of `remote_ip_prefix`.
+          description: >-
+            Must match the IP version of `remote_ip_prefix`, so a rule with
+            an IPv6 prefix has to give `IPv6`.
         protocol:
           type: string
           examples: [tcp, udp, icmp]

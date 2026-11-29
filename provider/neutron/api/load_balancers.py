@@ -182,7 +182,7 @@ class LoadBalancersApi(NeutronApiBase):
             subnet = self.ovn_north.get_dhcp(dhcp_id=subnet_id)
             network_id = subnet.external_ids[SubnetMapper.OVN_NETWORK_ID]
             network = self.ovn_north.get_ls(ls_id=network_id)
-            address = self._allocate_floating_ip_address(
+            address = self._allocate_ip_address(
                 network, subnet, None, reserved=reserved
             )
             reserved.add(address)
@@ -542,9 +542,7 @@ class LoadBalancersApi(NeutronApiBase):
         with _floatingip_allocation_lock:
             reserved = set()
             if port is None:
-                address = self._allocate_floating_ip_address(
-                    ls, subnet, address
-                )
+                address = self._allocate_ip_address(ls, subnet, address)
                 reserved.add(address)
                 model['vip_port_id'] = lbm.new_id()
             model['vip_address'] = str(IPAddress(address))

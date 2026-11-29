@@ -146,7 +146,7 @@ class TestNeutronResponse(object):
     assert handler is not None
 
     def _test_invalid_content(self, content):
-        for path in [NETWORKS, PORTS, SUBNETS]:
+        for path in [NETWORKS, PORTS, SUBNETS, ROUTERS]:
             handler, params = SelectingHandler.get_response_handler(
                 responses(), POST, path.split('/')
             )
@@ -157,6 +157,7 @@ class TestNeutronResponse(object):
             NETWORK_ENTITY.format(network_id=7),
             PORT_ENTITY.format(port_id=7),
             SUBNET_ENTITY.format(subnet_id=7),
+            ROUTER_ENTITY.format(router_id=7),
         ]:
             handler, params = SelectingHandler.get_response_handler(
                 responses(), PUT, path.split('/')

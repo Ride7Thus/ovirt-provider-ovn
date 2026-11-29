@@ -19,6 +19,7 @@
 from __future__ import absolute_import
 
 from collections import namedtuple
+import neutron.ip as ip_utils
 from ovirt_provider_config_common import tenant_id
 from handlers.base_handler import MethodNotAllowedError
 from neutron.mappers.base import Mapper
@@ -126,7 +127,7 @@ class RouterMapper(Mapper):
             return None, None, None
         network_id = gateway_info.get(RouterMapper.REST_ROUTER_NETWORK_ID)
         fixed_ips = gateway_info.get(RouterMapper.REST_ROUTER_FIXED_IPS)
-        fixed_ip = fixed_ips[0]
+        fixed_ip = fixed_ips[0] if fixed_ips else {}
         gateway_subnet = fixed_ip.get(RouterMapper.REST_ROUTER_SUBNET_ID)
         gateway_ip = fixed_ip.get(RouterMapper.REST_ROUTER_IP_ADDRESS)
         return network_id, gateway_subnet, gateway_ip
@@ -151,8 +152,12 @@ class RouterMapper(Mapper):
             RouterMapper.REST_ROUTER_EXTERNAL_GATEWAY_INFO: RouterMapper._get_external_gateway_from_row(  # noqa: E501
                 router
             ),
+            # The default route of the external gateway belongs to the
+            # gateway, not to the routes a client sets, as in neutron.
             RouterMapper.REST_ROUTER_ROUTES: RouterMapper._get_routes_from_row(
-                row.static_routes
+                ip_utils.without_gateway_routes(row.static_routes)
+                if router.ext_gw_ls_id
+                else row.static_routes
             ),
         }
 
@@ -204,25 +209,29 @@ class RouterMapper(Mapper):
                 raise RestDataError(
                     message.format(key=RouterMapper.REST_ROUTER_NETWORK_ID)
                 )
-            if RouterMapper.REST_ROUTER_FIXED_IPS not in gateway_info:
-                raise RestDataError(
-                    message.format(key=RouterMapper.REST_ROUTER_FIXED_IPS)
-                )
+            # external_fixed_ips, subnet_id and ip_address may be left out
+            # or null: the gateway API then picks them from the network.
             fixed_ips = gateway_info.get(RouterMapper.REST_ROUTER_FIXED_IPS)
-            if not fixed_ips or len(fixed_ips) > 1:
-                raise RestDataError(
-                    '{key} must have exactly one element'.format(
-                        key=RouterMapper.REST_ROUTER_FIXED_IPS
+            if fixed_ips is not None:
+                if (
+                    not isinstance(fixed_ips, list)
+                    or len(fixed_ips) != 1
+                    or not isinstance(fixed_ips[0], dict)
+                ):
+                    raise RestDataError(
+                        '{key} must have exactly one element'.format(
+                            key=RouterMapper.REST_ROUTER_FIXED_IPS
+                        )
                     )
-                )
-            if RouterMapper.REST_ROUTER_SUBNET_ID not in fixed_ips[0]:
-                raise RestDataError(
-                    message.format(key=RouterMapper.REST_ROUTER_SUBNET_ID)
-                )
-            if RouterMapper.REST_ROUTER_IP_ADDRESS not in fixed_ips[0]:
-                raise RestDataError(
-                    message.format(key=RouterMapper.REST_ROUTER_IP_ADDRESS)
-                )
+                for key in (
+                    RouterMapper.REST_ROUTER_SUBNET_ID,
+                    RouterMapper.REST_ROUTER_IP_ADDRESS,
+                ):
+                    value = fixed_ips[0].get(key)
+                    if value is not None and not isinstance(value, str):
+                        raise RestDataError(
+                            '{key} must be a string'.format(key=key)
+                        )
             enable_snat = gateway_info.get(
                 RouterMapper.REST_ROUTER_ENABLE_SNAT, True
             )

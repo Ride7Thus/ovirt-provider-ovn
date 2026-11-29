@@ -99,8 +99,10 @@ class OvnSecurityGroupApi(object):
         now = datetime.utcnow().isoformat()
         external_ids = {
             SecurityGroupMapper.OVN_SECURITY_GROUP_UPDATE_TS: now,
-            SecurityGroupMapper.OVN_SECURITY_GROUP_NAME: name,
         }
+        # An update without a name keeps the current one
+        if name is not None:
+            external_ids[SecurityGroupMapper.OVN_SECURITY_GROUP_NAME] = name
         if description:
             external_ids[
                 SecurityGroupMapper.OVN_SECURITY_GROUP_DESCRIPTION

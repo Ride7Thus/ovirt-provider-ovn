@@ -22,7 +22,6 @@ import threading
 import uuid
 from collections import namedtuple
 from datetime import datetime
-from netaddr import IPAddress
 from netaddr import IPNetwork
 import constants as ovnconst
 import neutron.ip as ip_utils
@@ -180,54 +179,6 @@ class FloatingIpsApi(NeutronApiBase):
         if IPNetwork(subnet.cidr).version != SubnetMapper.IP_VERSION_4:
             raise BadRequestError('Floating IPs require an IPv4 subnet')
         return subnet
-
-    @staticmethod
-    def _is_host_address(address, cidr):
-        if address not in cidr:
-            return False
-        if cidr.size <= 2:
-            # /31 and /32 have no network and broadcast addresses
-            return True
-        return address not in (cidr.network, cidr.broadcast)
-
-    def _allocate_floating_ip_address(
-        self, network, subnet, requested_ip, reserved=()
-    ):
-        """
-        Pick a free address of the subnet, or check that requested_ip is
-        free. reserved lists addresses already picked for the same
-        transaction.
-        """
-        cidr = IPNetwork(subnet.cidr)
-        unavailable = ip_utils.get_network_used_ips(network)
-        unavailable.update(reserved)
-        gateway = subnet.options.get(SubnetMapper.OVN_GATEWAY)
-        if gateway:
-            unavailable.add(gateway)
-        exclude_ranges = ip_utils.get_network_exclude_ranges(network)
-
-        def is_free(address):
-            return str(address) not in unavailable and not (
-                ip_utils.is_ip_in_ranges(address, exclude_ranges)
-            )
-
-        if requested_ip is not None:
-            address = IPAddress(requested_ip)
-            if not self._is_host_address(address, cidr):
-                raise BadRequestError(
-                    f'{requested_ip} is not a valid host address of {cidr}'
-                )
-            if not is_free(address):
-                raise ConflictError(
-                    f'IP address {requested_ip} is already allocated '
-                    f'in network {network.uuid}'
-                )
-            return str(address)
-
-        for address in cidr.iter_hosts():
-            if is_free(address):
-                return str(address)
-        raise ConflictError(f'No free IP addresses in network {network.uuid}')
 
     def _get_floatingip_target(
         self, floatingip_network_id, port_id, floatingip_id=None
@@ -423,7 +374,7 @@ class FloatingIpsApi(NeutronApiBase):
         # The address is picked by the provider, so allocation and commit
         # have to be serialized to avoid handing out the same address twice.
         with _floatingip_allocation_lock:
-            floatingip_ip = self._allocate_floating_ip_address(
+            floatingip_ip = self._allocate_ip_address(
                 network, subnet, floating_ip_address
             )
             mac = ip_utils.random_unique_mac(

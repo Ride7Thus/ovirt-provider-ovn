@@ -334,7 +334,7 @@ class TestLoadBalancers(object):
     def test_create(self):
         api = make_api()
         api._validate_model = mock.Mock()
-        api._allocate_floating_ip_address = mock.Mock(return_value='10.0.1.5')
+        api._allocate_ip_address = mock.Mock(return_value='10.0.1.5')
         api.get_load_balancer = mock.Mock(return_value='rest')
         api.ovn_north.get_ls.return_value = mock.Mock(uuid='a')
         api.ovn_north.list_lrp.return_value = []
@@ -418,7 +418,7 @@ class TestHealthCheckPorts(object):
         api.ovn_north.list_lsp.return_value = [vip_lsp(model), stale]
         api.ovn_north.get_ls.return_value = mock.Mock()
         addresses = iter(['10.0.1.3', '10.0.2.3'])
-        api._allocate_floating_ip_address = mock.Mock(
+        api._allocate_ip_address = mock.Mock(
             side_effect=lambda *args, **kwargs: next(addresses)
         )
         reserved = {'10.0.1.2'}

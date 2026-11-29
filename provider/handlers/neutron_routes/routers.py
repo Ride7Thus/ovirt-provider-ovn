@@ -17,7 +17,6 @@
 # Refer to the README and COPYING files for full details of the license
 from __future__ import absolute_import
 
-import json
 from handlers.base_handler import GET
 from handlers.base_handler import DELETE
 from handlers.base_handler import POST
@@ -42,8 +41,7 @@ def get_routers(nb_db, content, parameters):
 
 @rest(POST, ROUTERS, _responses)
 def post_routers(nb_db, content, parameters):
-    content_json = json.loads(content)
-    received_router = content_json['router']
+    received_router = get_entity(content, 'router')
     router = nb_db.add_router(received_router)
     return Response({'router': router})
 
@@ -55,8 +53,7 @@ def get_router(nb_db, content, parameters):
 
 @rest(PUT, ROUTER_ENTITY, _responses)
 def put_router(nb_db, content, parameters):
-    content_json = json.loads(content)
-    received_router = content_json['router']
+    received_router = get_entity(content, 'router')
     router = nb_db.update_router(received_router, parameters[ROUTER_ID])
     return Response({'router': router})
 

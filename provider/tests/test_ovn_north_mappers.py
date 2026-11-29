@@ -53,6 +53,7 @@ from ovntestlib import OvnRouterRow
 from ovntestlib import OvnSecurityGroupRow
 from ovntestlib import OvnSecurityGroupRuleRow
 from ovntestlib import StaticRouteRow
+from ovndb.acls import get_acl_external_ids
 
 FIXED_IP_ADDRESS = '1.1.1.1'
 MAC_ADDRESS = '01:00:00:00:00:11'
@@ -337,3 +338,56 @@ class TestOvnNorthMappers(object):
         )
         sec_group_rest = SecurityGroupMapper.row2rest(sec_group)
         assert_security_group_equal(sec_group_rest, sec_group)
+
+
+class TestSecurityGroupRuleDescription(object):
+    GROUP_ID = str(UUID(int=3))
+
+    def _rule_rest(self, acl_external_ids):
+        sec_group = OvnSecurityGroupRow(UUID(int=3), name=self.GROUP_ID)
+        rule = OvnSecurityGroupRuleRow(
+            UUID(int=1),
+            str(UUID(int=1)),
+            'from-lport',
+            'ip4',
+            1001,
+            self.GROUP_ID,
+            'allow-related',
+            acl_external_ids,
+        )
+        return SecurityGroupRuleMapper.row2rest(
+            SecurityGroupRule(rule, sec_group)
+        )
+
+    def test_description_written_to_the_acl_is_read_back(self):
+        external_ids = get_acl_external_ids(
+            description='web traffic',
+            ether_type=neutron_constants.IPV4_ETHERTYPE,
+            ip_prefix=None,
+            max_port=None,
+            min_port=None,
+            protocol=None,
+            port_group_id=self.GROUP_ID,
+            remote_group_id=None,
+        )
+        assert self._rule_rest(external_ids)['description'] == 'web traffic'
+
+    def test_description_of_rules_stored_under_the_old_key(self):
+        external_ids = {
+            SecurityGroupRuleMapper.OVN_SEC_GROUP_RULE_SEC_GROUP_ID: (
+                self.GROUP_ID
+            ),
+            'description': 'created by an older version',
+        }
+        assert (
+            self._rule_rest(external_ids)['description']
+            == 'created by an older version'
+        )
+
+    def test_no_description(self):
+        external_ids = {
+            SecurityGroupRuleMapper.OVN_SEC_GROUP_RULE_SEC_GROUP_ID: (
+                self.GROUP_ID
+            ),
+        }
+        assert self._rule_rest(external_ids)['description'] is None

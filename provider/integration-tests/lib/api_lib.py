@@ -79,6 +79,13 @@ def create_entity(entity_type, create_payload):
     return response.json()
 
 
+def get_entity(entity_type, entity_id):
+    url = ENDPOINT + entity_type + '/{}'.format(entity_id)
+    response = requests.get(url)
+    assert response.status_code == 200
+    return response.json()
+
+
 def delete_entity(entity_type, entity_id):
     url = ENDPOINT + entity_type + '/{}'.format(entity_id)
     response = requests.delete(url)
@@ -161,8 +168,10 @@ class SecurityGroupRule(object):
         protocol=None,
         remote_ip_prefix=None,
         remote_group_id=None,
+        description=None,
     ):
         self._security_group_id = security_group_id
+        self._description = description
         self._direction = direction
         self._ether_type = ether_type
         self._protocol = protocol
@@ -216,6 +225,8 @@ class SecurityGroupRule(object):
             create_rule_data['protocol'] = self._protocol
         if self._remote_group_id:
             create_rule_data['remote_group_id'] = self._remote_group_id
+        if self._description:
+            create_rule_data['description'] = self._description
 
         return create_entity(
             'security-group-rules', {'security_group_rule': create_rule_data}

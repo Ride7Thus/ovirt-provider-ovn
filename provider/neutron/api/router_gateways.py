@@ -25,6 +25,7 @@ import neutron.ip as ip_utils
 import neutron.validation as validate
 from neutron.mappers.routers import RouterMapper
 from neutron.mappers.subnets import SubnetMapper
+from handlers.base_handler import BadRequestError
 from ovirt_provider_config_common import gateway_chassis
 from neutron.api.base import NeutronApiBase
 
@@ -50,6 +51,54 @@ class RouterGatewaysApi(NeutronApiBase):
                 prefix=ip_utils.get_default_route(subnet),
                 nexthop=ip_utils.get_subnet_gateway(subnet),
             )
+
+    def _resolve_external_gateway(
+        self, network_id, gateway_subnet_id, gateway_ip, lr=None
+    ):
+        """
+        Fill in the subnet and the address of an external gateway when the
+        request leaves them out, as neutron does: the network's subnet and
+        the first free address of it. Sending the router's current gateway
+        network again without an address keeps the current address.
+        """
+        if not network_id:
+            return gateway_subnet_id, gateway_ip
+        if gateway_subnet_id is None:
+            subnet = self.ovn_north.get_dhcp(ls_id=network_id)
+            if subnet is None:
+                raise BadRequestError(
+                    f'Network {network_id} has no subnet for the external '
+                    'gateway'
+                )
+            gateway_subnet_id = str(subnet.uuid)
+        if gateway_ip is not None:
+            return gateway_subnet_id, gateway_ip
+
+        existing_gw_lsp_id = (
+            lr.external_ids.get(RouterMapper.OVN_ROUTER_GATEWAY_PORT)
+            if lr
+            else None
+        )
+        if existing_gw_lsp_id:
+            existing_subnet_id, existing_ip = self._get_gateway_subnet_and_ip(
+                existing_gw_lsp_id
+            )
+            if existing_subnet_id == gateway_subnet_id:
+                return gateway_subnet_id, existing_ip
+
+        subnet = self.ovn_north.get_dhcp(dhcp_id=gateway_subnet_id)
+        network = self.ovn_north.get_ls(ls_id=network_id)
+        return gateway_subnet_id, self._allocate_ip_address(
+            network, subnet, None
+        )
+
+    def _get_gateway_subnet_and_ip(self, gateway_lsp_id):
+        # The gateway port id is the LSP name, not the OVSDB row uuid
+        lsp_name = str(gateway_lsp_id)
+        lsp = self.ovn_north.get_lsp(lsp_id=lsp_name)
+        subnet = self.ovn_north.get_dhcp(lsp_id=lsp.uuid)
+        ip = ip_utils.get_port_ip(lsp, self.ovn_north.get_lrp(lsp_id=lsp_name))
+        return str(subnet.uuid), ip
 
     def _validate_external_gateway(
         self, gateway_ip, gateway_subnet_id, network_id
@@ -82,17 +131,11 @@ class RouterGatewaysApi(NeutronApiBase):
         if not existing_lr_gw_lsp_id:
             return False
 
-        # The gateway port id is the LSP name, not the OVSDB row uuid
-        existing_lsp_name = str(existing_lr_gw_lsp_id)
-        existing_lsp = self.ovn_north.get_lsp(lsp_id=existing_lsp_name)
-        existing_subnet = self.ovn_north.get_dhcp(lsp_id=existing_lsp.uuid)
-        existing_ip = ip_utils.get_port_ip(
-            existing_lsp,
-            self.ovn_north.get_lrp(lsp_id=existing_lsp_name),
+        existing_subnet_id, existing_ip = self._get_gateway_subnet_and_ip(
+            existing_lr_gw_lsp_id
         )
-
         return (
-            new_gateway_subnet != str(existing_subnet.uuid)
+            new_gateway_subnet != existing_subnet_id
             or new_gateway_ip != existing_ip
         )
 

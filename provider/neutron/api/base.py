@@ -18,7 +18,13 @@
 
 from __future__ import absolute_import
 
+from netaddr import IPAddress
+from netaddr import IPNetwork
+
 import ovn_connection
+import neutron.ip as ip_utils
+from handlers.base_handler import BadRequestError
+from handlers.base_handler import ConflictError
 from neutron.mappers.ports import PortMapper
 from ovndb.ovn_north import OvnNorth
 
@@ -48,3 +54,49 @@ class NeutronApiBase(object):
 
     def _is_port_ovirt_controlled(self, port_row):
         return PortMapper.OVN_NIC_NAME in port_row.external_ids
+
+    @staticmethod
+    def _is_host_address(address, cidr):
+        if address not in cidr:
+            return False
+        if cidr.size <= 2:
+            # /31 and /32 have no network and broadcast addresses
+            return True
+        return address not in (cidr.network, cidr.broadcast)
+
+    def _allocate_ip_address(self, network, subnet, requested_ip, reserved=()):
+        """
+        Pick a free address of the subnet, or check that requested_ip is
+        free. reserved lists addresses already picked for the same
+        transaction.
+        """
+        cidr = IPNetwork(subnet.cidr)
+        unavailable = ip_utils.get_network_used_ips(network)
+        unavailable.update(reserved)
+        gateway = ip_utils.get_subnet_gateway(subnet)
+        if gateway:
+            unavailable.add(gateway)
+        exclude_ranges = ip_utils.get_network_exclude_ranges(network)
+
+        def is_free(address):
+            return str(address) not in unavailable and not (
+                ip_utils.is_ip_in_ranges(address, exclude_ranges)
+            )
+
+        if requested_ip is not None:
+            address = IPAddress(requested_ip)
+            if not self._is_host_address(address, cidr):
+                raise BadRequestError(
+                    f'{requested_ip} is not a valid host address of {cidr}'
+                )
+            if not is_free(address):
+                raise ConflictError(
+                    f'IP address {requested_ip} is already allocated '
+                    f'in network {network.uuid}'
+                )
+            return str(address)
+
+        for address in cidr.iter_hosts():
+            if is_free(address):
+                return str(address)
+        raise ConflictError(f'No free IP addresses in network {network.uuid}')

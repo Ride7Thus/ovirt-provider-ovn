@@ -82,6 +82,9 @@ class RoutersApi(NeutronApiBase):
         routes=None,
         enable_snat=None,
     ):
+        gateway_subnet_id, gateway_ip = self._resolve_external_gateway(
+            network_id, gateway_subnet_id, gateway_ip
+        )
         self._validate_external_gateway(
             gateway_ip, gateway_subnet_id, network_id
         )
@@ -152,6 +155,9 @@ class RoutersApi(NeutronApiBase):
         enable_snat=None,
     ):
         lr = self.ovn_north.get_lr(lr_id=router_id)
+        gateway_subnet, gateway_ip = self._resolve_external_gateway(
+            network_id, gateway_subnet, gateway_ip, lr=lr
+        )
         if not self._is_gateway_unchanged(lr, gateway_subnet, gateway_ip):
             # Re-sending the current gateway (e.g. to toggle enable_snat)
             # must not fail on the gateway ip being in use by this router.
@@ -159,15 +165,25 @@ class RoutersApi(NeutronApiBase):
                 gateway_ip, gateway_subnet, network_id
             )
 
+        has_gateway = bool(
+            network_id
+            or lr.external_ids.get(RouterMapper.OVN_ROUTER_GATEWAY_PORT)
+        )
         if routes is not None:
-            # NOTE: we only validate default route and external gateway being
-            # both present for the rest difinition. We overwrite existing
-            # external gateway if a new default route is specified in rest
-            # request
-            validate.no_default_gateway_in_routes(network_id, routes)
+            # The default route of the gateway is not one of the routes the
+            # client sets: it is not listed, a PUT does not remove it, and
+            # a router with a gateway can not get another default route.
+            validate.no_default_gateway_in_routes(has_gateway, routes)
 
             added_routes, removed_routes = ip_utils.diff_routes(
-                routes, lr.static_routes
+                routes,
+                (
+                    ip_utils.without_gateway_routes(lr.static_routes)
+                    if lr.external_ids.get(
+                        RouterMapper.OVN_ROUTER_GATEWAY_PORT
+                    )
+                    else lr.static_routes
+                ),
             )
 
             for destination in removed_routes:
@@ -195,18 +211,20 @@ class RoutersApi(NeutronApiBase):
             self._delete_router_interface_by_port(
                 router_id, existing_gw_lsp_id, sync_snat=False
             )
-        self._reserve_network_ip(network_id, gateway_ip)
+        should_external_gw_be_added = (
+            is_updated_gw_different_than_existing
+            or (gateway_subnet and not existing_gw_lsp_id)
+        )
+        # Re-sending the current gateway must not reserve its address again:
+        # removing the gateway releases it once only.
+        if should_external_gw_be_added:
+            self._reserve_network_ip(network_id, gateway_ip)
 
         self.ovn_north.create_ovn_update_command(
             ovnconst.TABLE_LR, router_id
         ).add(ovnconst.ROW_LR_NAME, name, name).add(
             ovnconst.ROW_LR_ENABLED, enabled
         ).execute()
-
-        should_external_gw_be_added = (
-            is_updated_gw_different_than_existing
-            or (gateway_subnet and not existing_gw_lsp_id)
-        )
 
         if should_external_gw_be_added:
             self._add_external_gateway_to_router(
