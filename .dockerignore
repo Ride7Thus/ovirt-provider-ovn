@@ -6,3 +6,4 @@ exported-artifacts
 **/*.pyc
 .venv
 venv
+exported-deps

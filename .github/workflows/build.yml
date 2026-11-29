@@ -10,7 +10,11 @@ on:
   workflow_dispatch:
 
 jobs:
+  python312-deps:
+    uses: ./.github/workflows/python312-deps.yml
+
   build:
+    needs: python312-deps
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -19,24 +23,31 @@ jobs:
       matrix:
         include:
           - name: rockylinux-8
+            el: '8'
             shortcut: el8-rocky
             image: quay.io/rockylinux/rockylinux:8
           - name: almalinux-8
+            el: '8'
             shortcut: el8-alma
             image: quay.io/almalinuxorg/almalinux:8
           - name: rockylinux-9
+            el: '9'
             shortcut: el9-rocky
             image: quay.io/rockylinux/rockylinux:9
           - name: almalinux-9
+            el: '9'
             shortcut: el9-alma
             image: quay.io/almalinuxorg/almalinux:9
           - name: centos-stream-9
+            el: '9'
             shortcut: el9s
             image: quay.io/centos/centos:stream9
           - name: almalinux-10
+            el: '10'
             shortcut: el10-alma
             image: quay.io/almalinuxorg/almalinux:10
           - name: centos-stream-10
+            el: '10'
             shortcut: el10s
             image: quay.io/centos/centos:stream10
 
@@ -51,6 +62,7 @@ jobs:
         run: >-
           dnf install -y findutils git make rpm-build
           python3-devel python3-setuptools systemd
+          ${{ matrix.el != '10' && 'python3.12' || '' }}
 
       - name: Checkout sources
         uses: actions/checkout@v7
@@ -81,11 +93,32 @@ jobs:
           rpm -qp --requires tmp.repos/RPMS/noarch/*.rpm
           rpm -qlp tmp.repos/RPMS/noarch/*.rpm
 
+      - name: Download python3.12 deps
+        if: matrix.el != '10'
+        uses: actions/download-artifact@v7
+        with:
+          name: python312-deps-el${{ matrix.el }}
+          path: exported-deps
+
+      # Installs the RPMs without their OVS daemon dependencies, which the
+      # el8 repositories no longer have, and checks that the provider
+      # imports on the Python it runs on.
+      - name: Check that the installed provider imports
+        run: |
+          automation/install_test_deps.sh ${{ matrix.el != '10' && 'exported-deps' || '' }}
+          rpm -i --nodeps tmp.repos/RPMS/noarch/*.rpm
+          cd /usr/share/ovirt-provider-ovn
+          "$("$GITHUB_WORKSPACE"/automation/provider_python.sh)" -c \
+            'import ovirt_provider_ovn, neutron.neutron_api, scripts.remove_chassis'
+
       - name: Collect artifacts
         run: |
           mkdir -p exported-artifacts
           find tmp.repos -iname \*rpm -exec mv "{}" exported-artifacts/ \;
           mv ./*tar.gz exported-artifacts/
+          if [[ -d exported-deps ]]; then
+            cp exported-deps/*.rpm exported-artifacts/
+          fi
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7

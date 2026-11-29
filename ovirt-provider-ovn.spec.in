@@ -20,6 +20,20 @@
 %define          debug_package %{nil}
 %define        __os_install_post %{_dbpath}/brp-compress
 
+# The provider runs on Python 3.12 everywhere. On el8 and el9 that is the
+# python3.12 stack, its ovsdbapp and the libraries below it come from the
+# packages in packaging/python3.12. On el10 python3 is 3.12.
+# The driver runs inside vdsm, so it stays on the system python3.
+%if 0%{?rhel} && 0%{?rhel} < 10
+%global provider_python /usr/bin/python3.12
+%global provider_python_pkg python3.12
+%global ovsdbapp_min_version 2.11.0
+%else
+%global provider_python %{__python3}
+%global provider_python_pkg python3
+%global ovsdbapp_min_version 0.17.5
+%endif
+
 Name:           ovirt-provider-ovn
 Version:        @VERSION@
 Release:        @PACKAGE_RPM_RELEASE@%{?release_suffix}%{?dist}
@@ -35,12 +49,18 @@ Requires: kernel >= 3.10.0-512
 Requires: ovirt-openvswitch >= 2.15
 Requires: ovirt-openvswitch-ovn-central >= 2.15
 Requires: ovirt-openvswitch-ovn-common >= 2.15
+
+Requires: %{provider_python_pkg}
+Requires: %{provider_python_pkg}-requests
+Requires: %{provider_python_pkg}-netaddr
+Requires: %{provider_python_pkg}-ovsdbapp >= %{ovsdbapp_min_version}
+%if 0%{?rhel} && 0%{?rhel} < 10
+Requires: python3.12-ovs
+%else
 Requires: ovirt-python-openvswitch >= 2.15
+%endif
 
-Requires: python3-requests
-Requires: python3-netaddr
-Requires: python3-ovsdbapp >= 0.17.5
-
+BuildRequires: %{provider_python_pkg}
 BuildRequires: python3
 BuildRequires: python3-devel
 BuildRequires: python3-setuptools
@@ -53,7 +73,7 @@ BuildRequires: systemd
 
 %install
 rm -rf $RPM_BUILD_ROOT
-%make_install PYTHON="%{__python3}"
+%make_install PYTHON="%{provider_python}" DRIVER_PYTHON="%{__python3}"
 
 
 %description

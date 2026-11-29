@@ -1,12 +1,16 @@
 #!/bin/bash -ex
 #
-# Install what the unit tests need on an EL host or container, using the
-# interpreter and ovsdbapp version the RPM gets on that distribution.
+# Install what the unit tests need on an EL host or container, with the
+# Python stack the provider RPM runs on there, which is Python 3.12
+# everywhere:
 #
-#   el9/el10: distribution python3 + python3-ovsdbapp from the oVirt COPR
-#   el8:      platform python3 (3.6) + ovsdbapp 1.15 from PyPI, the version
-#             the CentOS OpenStack Yoga SIG shipped for el8, as the COPR
-#             no longer builds el8 packages.
+#   el8/el9: python3.12 from AppStream, python3.12-ovsdbapp and the libraries
+#            below it built by packaging/python3.12/build.sh. Pass the
+#            directory of that dnf repository:
+#              automation/install_test_deps.sh exported-deps
+#   el10:    python3 (3.12) and python3-ovsdbapp from the oVirt repositories.
+#
+# Then run the tests with automation/provider_python.sh as PYTHON.
 
 # shellcheck disable=SC1091
 . /etc/os-release
@@ -14,14 +18,19 @@ EL_MAJOR=${VERSION_ID%%.*}
 
 COMMON_PKGS="git make findutils"
 
-if [[ "$EL_MAJOR" == 8 ]]; then
-    dnf install -y $COMMON_PKGS python3 python3-pip
-    python3 -m pip install \
-        'ovsdbapp==1.15.3' \
-        netaddr \
-        pytest \
-        requests \
-        requests-mock
+if [[ "$EL_MAJOR" == 8 || "$EL_MAJOR" == 9 ]]; then
+    DEPS_REPO=$(realpath "${1:?el$EL_MAJOR needs the python3.12 deps repository}")
+    dnf install -y \
+        --repofrompath=python312-deps,"$DEPS_REPO" \
+        --setopt=python312-deps.gpgcheck=0 \
+        $COMMON_PKGS \
+        python3.12 \
+        python3.12-netaddr \
+        python3.12-ovsdbapp \
+        python3.12-pip \
+        python3.12-requests
+    # Test-only tools, not packaged for python3.12 on el8/el9.
+    python3.12 -m pip install pytest requests-mock
     exit 0
 fi
 

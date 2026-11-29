@@ -36,10 +36,14 @@ jobs:
       - name: Run coverage
         run: make coverage
 
-  # Unit tests on every target distribution, with the python3 and ovsdbapp
-  # the RPM is installed with there.
+  python312-deps:
+    uses: ./.github/workflows/python312-deps.yml
+
+  # Unit tests on every target distribution, with the Python 3.12 stack the
+  # provider RPM runs on there.
   unit-tests:
     name: unit-tests (${{ matrix.name }})
+    needs: python312-deps
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
     strategy:
@@ -47,25 +51,38 @@ jobs:
       matrix:
         include:
           - name: rockylinux-8
+            el: '8'
             image: quay.io/rockylinux/rockylinux:8
           - name: almalinux-8
+            el: '8'
             image: quay.io/almalinuxorg/almalinux:8
           - name: rockylinux-9
+            el: '9'
             image: quay.io/rockylinux/rockylinux:9
           - name: almalinux-9
+            el: '9'
             image: quay.io/almalinuxorg/almalinux:9
           - name: centos-stream-9
+            el: '9'
             image: quay.io/centos/centos:stream9
           - name: almalinux-10
+            el: '10'
             image: quay.io/almalinuxorg/almalinux:10
           - name: centos-stream-10
+            el: '10'
             image: quay.io/centos/centos:stream10
     steps:
       - uses: actions/checkout@v7
+      - name: Download python3.12 deps
+        if: matrix.el != '10'
+        uses: actions/download-artifact@v7
+        with:
+          name: python312-deps-el${{ matrix.el }}
+          path: exported-deps
       - name: Install test dependencies
-        run: automation/install_test_deps.sh
+        run: automation/install_test_deps.sh ${{ matrix.el != '10' && 'exported-deps' || '' }}
       - name: Run unit tests
-        run: make unittest
+        run: make unittest PYTHON="$(automation/provider_python.sh)"
 
   integration-tests:
     env:

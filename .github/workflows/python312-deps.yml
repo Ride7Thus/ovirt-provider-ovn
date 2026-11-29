@@ -1,0 +1,41 @@
+# Builds the python3.12 dependency RPMs of packaging/python3.12 for el8 and
+# el9, and uploads each as the artifact python312-deps-el<N>, a ready dnf
+# repository. Called by the build and CI workflows. The result is cached
+# until a file in packaging/python3.12 changes.
+name: python3.12 deps
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build python3.12 deps for el${{ matrix.el }}
+    runs-on: ubuntu-latest
+    container: quay.io/almalinuxorg/almalinux:${{ matrix.el }}
+    strategy:
+      fail-fast: false
+      matrix:
+        el: ['8', '9']
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Restore cached RPMs
+        id: cache
+        uses: actions/cache@v5
+        with:
+          path: exported-deps
+          key: python312-deps-el${{ matrix.el }}-${{ hashFiles('packaging/python3.12/**') }}
+
+      - name: Build RPMs
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: packaging/python3.12/build.sh exported-deps
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: python312-deps-el${{ matrix.el }}
+          path: exported-deps

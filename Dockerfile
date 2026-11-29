@@ -8,11 +8,11 @@
 # Configuration goes to /etc/ovirt-provider-ovn/conf.d/*.conf, at least
 # [OVN REMOTE] ovn-remote pointing at the OVN north database. Logs are
 # written to the container's stdout.
-ARG BASE_IMAGE=quay.io/centos/centos:stream9
+ARG BASE_IMAGE=quay.io/centos/centos:stream10
 FROM ${BASE_IMAGE}
 LABEL maintainer="devel@ovirt.org" purpose="ovirt_provider_ovn"
 
-ARG COPR_CHROOT=centos-stream-9-x86_64
+ARG COPR_CHROOT=centos-stream-10-x86_64
 
 RUN dnf -y install dnf-plugins-core epel-release \
     && \
