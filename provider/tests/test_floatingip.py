@@ -173,36 +173,34 @@ class TestFloatingipApi(object):
         api = make_api()
         used = make_lsp('p1', ['00:00:00:00:00:02 172.16.0.2'])
         network = self._network([used], exclude_ips='172.16.0.3..172.16.0.4')
-        address = api._allocate_floating_ip_address(
-            network, self._subnet(), None
-        )
+        address = api._allocate_ip_address(network, self._subnet(), None)
         assert address == '172.16.0.5'
 
     def test_allocate_exhausted(self):
         api = make_api()
         network = self._network([], exclude_ips='172.16.0.2..172.16.0.6')
         with pytest.raises(ConflictError):
-            api._allocate_floating_ip_address(network, self._subnet(), None)
+            api._allocate_ip_address(network, self._subnet(), None)
 
     def test_allocate_requested_in_use(self):
         api = make_api()
         used = make_lsp('p1', ['00:00:00:00:00:02 172.16.0.2'])
         with pytest.raises(ConflictError):
-            api._allocate_floating_ip_address(
+            api._allocate_ip_address(
                 self._network([used]), self._subnet(), '172.16.0.2'
             )
 
     def test_allocate_requested_outside_subnet(self):
         api = make_api()
         with pytest.raises(BadRequestError):
-            api._allocate_floating_ip_address(
+            api._allocate_ip_address(
                 self._network([]), self._subnet(), '10.0.0.1'
             )
 
     def test_allocate_requested_broadcast(self):
         api = make_api()
         with pytest.raises(BadRequestError):
-            api._allocate_floating_ip_address(
+            api._allocate_ip_address(
                 self._network([]), self._subnet(), '172.16.0.7'
             )
 
