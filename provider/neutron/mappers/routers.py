@@ -137,15 +137,15 @@ class RouterMapper(Mapper):
         if not router:
             return {}
         row = router.lr
+        # enabled is an OVSDB optional: [] means enabled
+        enabled = row.enabled[0] if row.enabled else True
         result = {
             RouterMapper.REST_ROUTER_ID: str(row.uuid),
             RouterMapper.REST_ROUTER_NAME: row.name,
-            RouterMapper.REST_ROUTER_ADMIN_STATE_UP: (
-                row.enabled[0] if row.enabled else True
-            ),
+            RouterMapper.REST_ROUTER_ADMIN_STATE_UP: enabled,
             RouterMapper.REST_ROUTER_STATUS: (
                 RouterMapper.ROUTER_STATUS_ACTIVE
-                if row.enabled
+                if enabled
                 else RouterMapper.ROUTER_STATUS_INACTIVE
             ),
             RouterMapper.REST_TENANT_ID: tenant_id(),

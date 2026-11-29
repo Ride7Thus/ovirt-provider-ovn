@@ -63,14 +63,42 @@ def connect():
         return _api_impl
 
 
+# Columns the provider changes in place that must not be indexed in the IDL.
+# With python-ovs 3.x, an update of an indexed column made by a transaction
+# of this IDL makes the IDL lose the row until the provider restarts: the
+# server's update arrives before the transaction's reply, the row still
+# reads the new value from its pending changes, so removing the old index
+# entry fails (ValueError in ovs.db.custom_index) after the row was taken
+# out of table.rows. Renaming a router does that. Lookups by these columns
+# scan the rows instead. Load_Balancer names are derived from the load
+# balancer id and protocol and never change, so they can stay indexed.
+UNINDEXED_COLUMNS = ((ovnconst.TABLE_LR, ovnconst.ROW_LR_NAME),)
+
+
+def drop_unsafe_indexes(idl):
+    for table_name, column in UNINDEXED_COLUMNS:
+        table = idl.tables.get(table_name)
+        # Older python-ovs and ovsdbapp versions have no indexes
+        indexes = getattr(table.rows, 'indexes', None) if table else None
+        if indexes is not None:
+            # ovsdbapp names a one-column index after the column
+            indexes.pop(column, None)
+
+
 def _create_new_connection():
     configure_ssl_connection()
     ovsidl = ovsdbapp.backend.ovs_idl.connection.OvsdbIdl.from_server(
         ovn_remote(), ovnconst.OVN_NORTHBOUND
     )
-    return OvnNbApiIdlImpl(
-        ovsdbapp.backend.ovs_idl.connection.Connection(idl=ovsidl, timeout=100)
+    connection = ovsdbapp.backend.ovs_idl.connection.Connection(
+        idl=ovsidl, timeout=100
     )
+    # The indexes are created by the api before the connection starts; drop
+    # the unsafe ones before the IDL thread uses them.
+    api = OvnNbApiIdlImpl(connection, start=False)
+    drop_unsafe_indexes(ovsidl)
+    api.start_connection(connection)
+    return api
 
 
 def connect_sb():
