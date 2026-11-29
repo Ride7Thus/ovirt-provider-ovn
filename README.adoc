@@ -209,6 +209,14 @@ auth-token-timeout:: Period in seconds until the token expires which will be
   The value `0` indicates that the token looks like it never expires. +
   _default:_ `360000`
 
+auth-token-validation-cache-seconds:: Period in seconds during which a
+  successful token validation by the auth-plugin is remembered, so that
+  parallel requests with the same token do not query the auth-plugin (and the
+  oVirt SSO) each time. Failed validations are never remembered. A token
+  revoked in oVirt is still accepted for up to this period. +
+  The value `0` validates every request. +
+  _default:_ `60`
+
 ### Section [OVIRT]
 This section provides information used by the ovirt authentication plugins.
 

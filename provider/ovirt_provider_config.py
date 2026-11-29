@@ -96,6 +96,8 @@ KEY_AUTH_PLUGIN = 'auth-plugin'
 DEFAULT_AUTH_PLUGIN = 'auth.plugins.static_token:MagicTokenPlugin'
 KEY_AUTH_TOKEN_TIMEOUT = 'auth-token-timeout'
 DEFAULT_AUTH_TOKEN_TIMEOUT = 360000
+KEY_AUTH_TOKEN_VALIDATION_CACHE = 'auth-token-validation-cache-seconds'
+DEFAULT_AUTH_TOKEN_VALIDATION_CACHE = 60
 
 CONFIG_SECTION_NETWORK = 'NETWORK'
 KEY_NETWORK_PORT_SECURITY_ENABLED = 'port-security-enabled-default'

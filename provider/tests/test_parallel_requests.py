@@ -24,6 +24,7 @@ import unittest.mock as mock
 
 import pytest
 
+import auth.plugin_facade as plugin_facade
 from handlers import neutron
 from handlers.neutron import NeutronHandler
 from handlers.neutron_responses import responses
@@ -129,3 +130,58 @@ class TestNeutronHandlerWriteLock(object):
 
         handler_function.serialized = False
         assert self._call(handler_function) is False
+
+
+class TestTokenValidationCache(object):
+    @pytest.fixture(autouse=True)
+    def plugin(self):
+        plugin_facade.clear_validated_tokens()
+        plugin = mock.Mock()
+        with mock.patch('auth.core.plugin', plugin):
+            yield plugin
+        plugin_facade.clear_validated_tokens()
+
+    @staticmethod
+    def _ttl(seconds):
+        return mock.patch(
+            'auth.plugin_facade.auth_token_validation_cache_seconds',
+            lambda: seconds,
+        )
+
+    def test_valid_token_is_checked_once_within_ttl(self, plugin):
+        plugin.validate_token.return_value = True
+        with self._ttl(60):
+            assert plugin_facade.validate_token('token')
+            assert plugin_facade.validate_token('token')
+        assert plugin.validate_token.call_count == 1
+
+    def test_invalid_token_is_never_cached(self, plugin):
+        plugin.validate_token.return_value = False
+        with self._ttl(60):
+            assert not plugin_facade.validate_token('token')
+            assert not plugin_facade.validate_token('token')
+        assert plugin.validate_token.call_count == 2
+
+    def test_tokens_are_cached_separately(self, plugin):
+        plugin.validate_token.side_effect = lambda token: token == 'good'
+        with self._ttl(60):
+            assert plugin_facade.validate_token('good')
+            assert not plugin_facade.validate_token('bad')
+
+    def test_expired_entry_is_checked_again(self, plugin):
+        plugin.validate_token.return_value = True
+        with self._ttl(60), mock.patch(
+            'auth.plugin_facade.time.monotonic'
+        ) as clock:
+            clock.return_value = 1000
+            plugin_facade.validate_token('token')
+            clock.return_value = 1061
+            plugin_facade.validate_token('token')
+        assert plugin.validate_token.call_count == 2
+
+    def test_cache_can_be_disabled(self, plugin):
+        plugin.validate_token.return_value = True
+        with self._ttl(0):
+            plugin_facade.validate_token('token')
+            plugin_facade.validate_token('token')
+        assert plugin.validate_token.call_count == 2
