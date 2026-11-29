@@ -1400,7 +1400,34 @@ components:
 
     ExternalGatewayInfo:
       type: object
-      required: [network_id, external_fixed_ips]
+      required: [network_id, enable_snat, external_fixed_ips]
+      properties:
+        network_id:
+          $ref: '#/components/schemas/Uuid'
+        enable_snat:
+          type: boolean
+        external_fixed_ips:
+          type: array
+          minItems: 1
+          maxItems: 1
+          items:
+            type: object
+            required: [subnet_id, ip_address]
+            properties:
+              subnet_id:
+                $ref: '#/components/schemas/Uuid'
+              ip_address:
+                type: string
+
+    ExternalGatewayInfoRequest:
+      type: object
+      description: |
+        The gateway's address is taken from the subnet of the network when
+        `external_fixed_ips`, its `subnet_id` or its `ip_address` are left
+        out or null, as in neutron: the network's subnet, and the first
+        free address of it. A PUT that sends the router's current network
+        again without an address keeps the current address.
+      required: [network_id]
       properties:
         network_id:
           $ref: '#/components/schemas/Uuid'
@@ -1413,7 +1440,6 @@ components:
           maxItems: 1
           items:
             type: object
-            required: [subnet_id, ip_address]
             properties:
               subnet_id:
                 type: [string, 'null']
@@ -1461,7 +1487,7 @@ components:
           type: boolean
           default: true
         external_gateway_info:
-          $ref: '#/components/schemas/ExternalGatewayInfo'
+          $ref: '#/components/schemas/ExternalGatewayInfoRequest'
         routes:
           type: array
           items:

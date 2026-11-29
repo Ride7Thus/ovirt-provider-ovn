@@ -22,31 +22,6 @@ To fix:
 - Check that the provider code still works with 3.x, not only the tests.
 - Remove the `ovsdbapp<3` pin from `tox.ini`.
 
-## Router gateway with a null address fails with 500
-
-`ExternalGatewayInfo.external_fixed_ips[].ip_address` and `subnet_id` are
-nullable (`type: [string, 'null']`) in `docs/openapi/network-v2.yaml`, and
-`RouterMapper.validate_add_rest_input()` only checks that both keys are
-present, not that they have a value. So
-`{"external_gateway_info": {"network_id": ..., "external_fixed_ips":
-[{"subnet_id": ..., "ip_address": null}]}}` on `POST /v2.0/routers` or
-`PUT /v2.0/routers/{id}` passes validation, and then
-`RouterGatewaysApi._reserve_network_ip()` concatenates the exclude list
-with `None` and raises `TypeError`, answered with 500. With a null
-`subnet_id`, `_validate_create_routing_lsp_by_subnet()` is called with
-`None` as well. Clients such as the oVirt UI plugin have to compute a free
-address themselves.
-
-To fix, either:
-
-- Reject a null `ip_address`/`subnet_id` with 400 in
-  `validate_add_rest_input()` and make both non-nullable strings in
-  `ExternalGatewayInfo` of `network-v2.yaml` (the response schema can keep
-  them nullable if the provider never returns null there); or
-- Allocate the next free address of the subnet when `ip_address` is null
-  (and take the network's only subnet when `subnet_id` is null), as Neutron
-  does, and document it in the contract.
-
 ## The gateway's default route is listed in routes and replaced by PUT
 
 With an external gateway the provider adds a default route (`0.0.0.0/0` via

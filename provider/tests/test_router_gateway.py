@@ -22,7 +22,12 @@ import uuid
 from collections import namedtuple
 from unittest import mock
 
+import pytest
+
 import constants as ovnconst
+from handlers.base_handler import BadRequestError
+from handlers.base_handler import ConflictError
+from neutron.mappers.base import RestDataError
 from neutron.neutron_api import NeutronApi
 from neutron.mappers.routers import RemoveRouterInterfaceMapper
 from neutron.mappers.routers import RouterMapper
@@ -117,3 +122,125 @@ class TestRemoveRouterInterfaceBySubnet(object):
             ovnconst.ROW_LS_OTHER_CONFIG,
             ovnconst.LS_OPTION_EXCLUDE_IPS,
         )
+
+
+GW_NETWORK_ID = '99999999-9999-9999-9999-999999999999'
+GW_SUBNET_ID = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+GW_LSP_NAME = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+GW_SUBNET = Subnet(
+    GW_SUBNET_ID,
+    '172.16.0.0/24',
+    {SubnetMapper.OVN_GATEWAY: '172.16.0.1'},
+    {SubnetMapper.OVN_NETWORK_ID: GW_NETWORK_ID},
+)
+
+
+def setup_gateway_network(api, subnet=GW_SUBNET, exclude_ips=None):
+    other_config = (
+        {ovnconst.LS_OPTION_EXCLUDE_IPS: exclude_ips} if exclude_ips else {}
+    )
+    api.ovn_north.get_ls.return_value = Ls(GW_NETWORK_ID, [], other_config)
+
+    def get_dhcp(ls_id=None, dhcp_id=None, lsp_id=None):
+        if ls_id:
+            return subnet
+        return GW_SUBNET
+
+    api.ovn_north.get_dhcp.side_effect = get_dhcp
+
+
+def gateway_rest(fixed_ip=None):
+    gateway_info = {'network_id': GW_NETWORK_ID}
+    if fixed_ip is not None:
+        gateway_info['external_fixed_ips'] = [fixed_ip]
+    return {'external_gateway_info': gateway_info}
+
+
+class TestExternalGatewayWithoutAddress(object):
+    @pytest.mark.parametrize(
+        'fixed_ip',
+        [
+            None,
+            {},
+            {'subnet_id': None, 'ip_address': None},
+            {'subnet_id': GW_SUBNET_ID, 'ip_address': None},
+            {'subnet_id': None, 'ip_address': '172.16.0.7'},
+        ],
+    )
+    def test_mapper_accepts_a_gateway_without_address(self, fixed_ip):
+        rest = gateway_rest(fixed_ip)
+        RouterMapper.validate_add_rest_input(rest)
+        RouterMapper.validate_update_rest_input(rest)
+        network, subnet, ip = RouterMapper._get_external_gateway_from_rest(
+            rest
+        )
+        assert network == GW_NETWORK_ID
+        assert subnet == (fixed_ip or {}).get('subnet_id')
+        assert ip == (fixed_ip or {}).get('ip_address')
+
+    @pytest.mark.parametrize(
+        'fixed_ips',
+        [[], [{}, {}], 'x', [{'ip_address': 7}]],
+    )
+    def test_mapper_refuses_malformed_fixed_ips(self, fixed_ips):
+        rest = {
+            'external_gateway_info': {
+                'network_id': GW_NETWORK_ID,
+                'external_fixed_ips': fixed_ips,
+            }
+        }
+        with pytest.raises(RestDataError):
+            RouterMapper.validate_add_rest_input(rest)
+
+    def test_picks_the_subnet_and_the_first_free_address(self):
+        api = make_api()
+        setup_gateway_network(api, exclude_ips='172.16.0.2')
+        assert api._resolve_external_gateway(GW_NETWORK_ID, None, None) == (
+            GW_SUBNET_ID,
+            '172.16.0.3',
+        )
+
+    def test_keeps_a_given_address(self):
+        api = make_api()
+        setup_gateway_network(api)
+        assert api._resolve_external_gateway(
+            GW_NETWORK_ID, None, '172.16.0.9'
+        ) == (GW_SUBNET_ID, '172.16.0.9')
+
+    def test_network_without_subnet(self):
+        api = make_api()
+        setup_gateway_network(api, subnet=None)
+        with pytest.raises(BadRequestError):
+            api._resolve_external_gateway(GW_NETWORK_ID, None, None)
+
+    def test_no_free_address(self):
+        api = make_api()
+        setup_gateway_network(api, exclude_ips='172.16.0.2..172.16.0.254')
+        with pytest.raises(ConflictError):
+            api._resolve_external_gateway(GW_NETWORK_ID, None, None)
+
+    def test_update_keeps_the_current_address(self):
+        api = make_api()
+        setup_gateway_network(api, exclude_ips='172.16.0.2')
+        gw_lsp = mock.Mock(uuid=uuid.uuid4(), addresses=['router'])
+        api.ovn_north.get_lsp.return_value = gw_lsp
+        api.ovn_north.get_lrp.return_value = Lrp(
+            uuid.uuid4(), 'lrp-' + GW_LSP_NAME, ['172.16.0.2/24']
+        )
+        lr = Lr(
+            ROUTER_ID,
+            'r1',
+            [],
+            {RouterMapper.OVN_ROUTER_GATEWAY_PORT: GW_LSP_NAME},
+        )
+        assert api._resolve_external_gateway(
+            GW_NETWORK_ID, None, None, lr=lr
+        ) == (GW_SUBNET_ID, '172.16.0.2')
+
+    def test_no_gateway_in_the_request(self):
+        api = make_api()
+        assert api._resolve_external_gateway(None, None, None) == (
+            None,
+            None,
+        )
+        api.ovn_north.get_dhcp.assert_not_called()

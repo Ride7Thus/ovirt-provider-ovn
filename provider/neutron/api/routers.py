@@ -82,6 +82,9 @@ class RoutersApi(NeutronApiBase):
         routes=None,
         enable_snat=None,
     ):
+        gateway_subnet_id, gateway_ip = self._resolve_external_gateway(
+            network_id, gateway_subnet_id, gateway_ip
+        )
         self._validate_external_gateway(
             gateway_ip, gateway_subnet_id, network_id
         )
@@ -152,6 +155,9 @@ class RoutersApi(NeutronApiBase):
         enable_snat=None,
     ):
         lr = self.ovn_north.get_lr(lr_id=router_id)
+        gateway_subnet, gateway_ip = self._resolve_external_gateway(
+            network_id, gateway_subnet, gateway_ip, lr=lr
+        )
         if not self._is_gateway_unchanged(lr, gateway_subnet, gateway_ip):
             # Re-sending the current gateway (e.g. to toggle enable_snat)
             # must not fail on the gateway ip being in use by this router.
