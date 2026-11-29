@@ -7,52 +7,65 @@ on:
     branches:
       - master
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   EXPORT_DIR: exported-artifacts
+
 jobs:
+  # Style, pylint and coverage do not depend on the distribution.
   check:
     runs-on: ubuntu-latest
-    container: quay.io/ovirt/ovirt-provider-ovn-tests:${{ matrix.tag }}
-    strategy:
-      matrix:
-        tag: [ centos-9, centos-10, almalinux-9, almalinux-10 ]
-    steps:
-    - uses: actions/checkout@v7
-    - name: Run check
-      run: make check
-
-  unit-tests:
-    runs-on: ubuntu-latest
-    container: quay.io/ovirt/ovirt-provider-ovn-tests:${{ matrix.tag }}
-    strategy:
-      matrix:
-        tag: [ centos-9, centos-10, almalinux-9, almalinux-10 ]
     steps:
       - uses: actions/checkout@v7
-      - name: Run unit tests
-        run: make unittest
-
-  lint:
-    runs-on: ubuntu-latest
-    container: quay.io/ovirt/ovirt-provider-ovn-tests:${{ matrix.tag }}
-    strategy:
-      matrix:
-        tag: [ centos-9, centos-10, almalinux-9, almalinux-10 ]
-    steps:
-      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install tox
+        run: python -m pip install tox
+      - name: Run style checks
+        run: make check
       - name: Run lint
         run: make lint
-
-  coverage:
-    runs-on: ubuntu-latest
-    container: quay.io/ovirt/ovirt-provider-ovn-tests:${{ matrix.tag }}
-    strategy:
-      matrix:
-        tag: [ centos-9, centos-10, almalinux-9, almalinux-10 ]
-    steps:
-      - uses: actions/checkout@v7
       - name: Run coverage
         run: make coverage
+
+  # Unit tests on every target distribution, with the python3 and ovsdbapp
+  # the RPM is installed with there.
+  unit-tests:
+    name: unit-tests (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: rockylinux-8
+            image: quay.io/rockylinux/rockylinux:8
+          - name: almalinux-8
+            image: quay.io/almalinuxorg/almalinux:8
+          - name: rockylinux-9
+            image: quay.io/rockylinux/rockylinux:9
+          - name: almalinux-9
+            image: quay.io/almalinuxorg/almalinux:9
+          - name: centos-stream-9
+            image: quay.io/centos/centos:stream9
+          - name: almalinux-10
+            image: quay.io/almalinuxorg/almalinux:10
+          - name: centos-stream-10
+            image: quay.io/centos/centos:stream10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install test dependencies
+        run: automation/install_test_deps.sh
+      - name: Run unit tests
+        run: make unittest
 
   integration-tests:
     env:
@@ -60,6 +73,7 @@ jobs:
       IMAGE_TAG: ${{ matrix.tag }}
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         tag: [ centos-9, centos-10, almalinux-9, almalinux-10 ]
     steps:

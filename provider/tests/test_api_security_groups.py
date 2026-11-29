@@ -268,7 +268,7 @@ class TestSecurityGroupsApi(OvnNorthData):
         )
 
         assert mock_db_update.call_count == 1
-        _, sec_group_id, external_ids = mock_db_update.call_args.args
+        _, sec_group_id, external_ids = mock_db_update.call_args[0]
         assert sec_group_id == str(OvnNorthData.SECURITY_GROUP_ID)
         assert (
             external_ids[SecurityGroupMapper.OVN_SECURITY_GROUP_NAME]

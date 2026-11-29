@@ -270,7 +270,7 @@ class TestFloatingipApi(object):
         assert rest['id'] == FIP_ID
         api.ovn_north.remove_nat.assert_called_once()
         removed_keys = {
-            call.args[3] for call in api.idl.db_remove.call_args_list
+            call[0][3] for call in api.idl.db_remove.call_args_list
         }
         assert removed_keys == {
             FloatingipMapper.OVN_FLOATINGIP_PORT_ID,
