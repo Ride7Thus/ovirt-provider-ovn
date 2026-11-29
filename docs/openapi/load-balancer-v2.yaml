@@ -1,0 +1,2938 @@
+# Keep in sync with the routes in provider/handlers/lbaas_routes
+# and the fields in provider/neutron/mappers/load_balancers.py.
+openapi: 3.1.0
+info:
+  title: ovirt-provider-ovn Load Balancer API
+  version: '2.0'
+  summary: The subset of the OpenStack Load Balancer API v2 (Octavia) served by ovirt-provider-ovn.
+  description: |
+    The load balancer service of ovirt-provider-ovn. It implements the
+    [OpenStack Load Balancer API v2](https://docs.openstack.org/api-ref/load-balancer/v2/)
+    (Octavia) with the semantics of the `ovn` provider: L4 load balancing
+    (TCP, UDP, SCTP) by OVN's native, distributed `Load_Balancer` table.
+    The design is in `docs/specs/nlb.md`.
+
+    ## Paths
+
+    The server drops the first path segment, so `/v2/lbaas/...` and
+    `/v2.0/lbaas/...` are the same request. A `.json` suffix is ignored.
+
+    ## Authentication
+
+    Every request but `GET /` needs a token from the Identity API
+    (`identity-v2.yaml`) in the `X-Auth-Token` header. A missing or invalid
+    token is answered with 403. The Identity API lists this service as type
+    `load-balancer` in its catalog, unless `[PROVIDER] octavia-port` is 0.
+
+    ## Status
+
+    Changes are applied to OVN in one transaction before the response, so
+    `provisioning_status` is always `ACTIVE`; clients waiting for `ACTIVE` stop
+    at their first poll, and a deleted resource answers 404. The
+    `operating_status` of members with a health monitor comes from the OVN
+    southbound database when `[OVN REMOTE] ovn-sb-remote` is set, otherwise
+    they are reported `ONLINE`.
+
+    ## Filtering
+
+    List operations accept any attribute of the listed resource as a query
+    parameter and return the items whose attribute equals it, for example
+    `GET /v2/lbaas/loadbalancers?name=lb1`. `loadbalancer_id` (listeners,
+    pools), `listener_id` (pools) and `pool_id` (health monitors) match the
+    references of the item. `tags` (all of them, comma separated) and
+    `tags-any` filter by tags. `limit`, `marker`, `sort`, `sort_key`,
+    `sort_dir`, `page_reverse`, `fields`, `not-tags` and `not-tags-any`, and
+    the parameters in `url_filter_exception`, are ignored: there is no
+    pagination.
+
+    ## Unsupported features
+
+    Values that would enable a feature the ovn provider does not have (L7,
+    TLS, connection limits, session persistence, weights, other algorithms,
+    flavors, availability zones) are rejected with 400. The neutral values
+    clients send by default (null, empty lists, `connection_limit: -1`, ...)
+    are accepted. Unknown attributes are rejected with 400.
+
+    ## Tenants
+
+    The provider has a single tenant. `project_id` in requests is ignored.
+  license:
+    name: GPL-2.0-or-later
+    url: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+servers:
+- url: '{scheme}://{host}:{port}/v2'
+  variables:
+    scheme:
+      default: https
+      enum:
+      - http
+      - https
+      description: https when `[SSL] https-enabled` is set in the provider configuration.
+    host:
+      default: localhost
+    port:
+      default: '9876'
+      description: '`[PROVIDER] octavia-port` in the provider configuration.'
+security:
+- token: []
+tags:
+- name: general
+- name: load-balancers
+- name: listeners
+- name: pools
+- name: members
+- name: health-monitors
+paths:
+  /:
+    get:
+      tags:
+      - general
+      operationId: listVersions
+      summary: List API versions
+      description: Used by clients for version discovery; needs no token.
+      responses:
+        '200':
+          description: The single API version.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Versions'
+        default:
+          $ref: '#/components/responses/Error'
+      security: []
+  /lbaas/loadbalancers:
+    get:
+      tags:
+      - load-balancers
+      operationId: listLoadBalancers
+      summary: List loadbalancers
+      responses:
+        '200':
+          description: Filtered by the query parameters, see "Filtering" in the description.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - loadbalancers
+                properties:
+                  loadbalancers:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LoadBalancer'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - load-balancers
+      operationId: createLoadBalancer
+      summary: Create a loadbalancer
+      description: Creates the VIP port (device_owner Octavia) unless vip_port_id
+        is given. With listeners and pools in the body, the whole tree is created
+        in one transaction.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - loadbalancer
+              properties:
+                loadbalancer:
+                  $ref: '#/components/schemas/LoadBalancerCreate'
+      responses:
+        '201':
+          description: The loadbalancer.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - loadbalancer
+                properties:
+                  loadbalancer:
+                    $ref: '#/components/schemas/LoadBalancer'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /lbaas/loadbalancers/{loadbalancer_id}:
+    parameters:
+    - $ref: '#/components/parameters/loadbalancer_id'
+    get:
+      tags:
+      - load-balancers
+      operationId: showLoadBalancer
+      summary: Show a loadbalancer
+      responses:
+        '200':
+          description: The loadbalancer.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - loadbalancer
+                properties:
+                  loadbalancer:
+                    $ref: '#/components/schemas/LoadBalancer'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      tags:
+      - load-balancers
+      operationId: updateLoadBalancer
+      summary: Update a loadbalancer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - loadbalancer
+              properties:
+                loadbalancer:
+                  $ref: '#/components/schemas/LoadBalancerUpdate'
+      responses:
+        '200':
+          description: The loadbalancer.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - loadbalancer
+                properties:
+                  loadbalancer:
+                    $ref: '#/components/schemas/LoadBalancer'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - load-balancers
+      operationId: deleteLoadBalancer
+      summary: Delete a loadbalancer
+      description: Answers 400 while the load balancer has listeners or pools, unless
+        cascade=true.
+      responses:
+        '204':
+          description: Deleted.
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+      parameters:
+      - name: cascade
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+        description: Delete listeners, pools, members and monitors too.
+  /lbaas/loadbalancers/{loadbalancer_id}/status:
+    parameters:
+    - $ref: '#/components/parameters/loadbalancer_id'
+    get:
+      tags:
+      - load-balancers
+      operationId: showLoadBalancerStatus
+      summary: Show the status tree of a load balancer
+      responses:
+        '200':
+          description: The status tree.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusTree'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /lbaas/loadbalancers/{loadbalancer_id}/stats:
+    parameters:
+    - $ref: '#/components/parameters/loadbalancer_id'
+    get:
+      tags:
+      - load-balancers
+      operationId: showLoadBalancerStats
+      summary: Show the statistics of a load balancer
+      responses:
+        '200':
+          description: Always zero.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - stats
+                properties:
+                  stats:
+                    $ref: '#/components/schemas/Stats'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /lbaas/loadbalancers/{loadbalancer_id}/failover:
+    parameters:
+    - $ref: '#/components/parameters/loadbalancer_id'
+    put:
+      tags:
+      - load-balancers
+      operationId: failoverLoadBalancer
+      summary: Fail over a load balancer
+      responses:
+        '202':
+          description: Accepted. OVN load balancers are distributed, there is nothing
+            to fail over.
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /lbaas/listeners:
+    get:
+      tags:
+      - listeners
+      operationId: listListeners
+      summary: List listeners
+      responses:
+        '200':
+          description: Filtered by the query parameters, see "Filtering" in the description.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - listeners
+                properties:
+                  listeners:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Listener'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - listeners
+      operationId: createListener
+      summary: Create a listener
+      description: A default_pool in the body is created with the listener.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - listener
+              properties:
+                listener:
+                  $ref: '#/components/schemas/ListenerCreate'
+      responses:
+        '201':
+          description: The listener.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - listener
+                properties:
+                  listener:
+                    $ref: '#/components/schemas/Listener'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /lbaas/listeners/{listener_id}:
+    parameters:
+    - $ref: '#/components/parameters/listener_id'
+    get:
+      tags:
+      - listeners
+      operationId: showListener
+      summary: Show a listener
+      responses:
+        '200':
+          description: The listener.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - listener
+                properties:
+                  listener:
+                    $ref: '#/components/schemas/Listener'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      tags:
+      - listeners
+      operationId: updateListener
+      summary: Update a listener
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - listener
+              properties:
+                listener:
+                  $ref: '#/components/schemas/ListenerUpdate'
+      responses:
+        '200':
+          description: The listener.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - listener
+                properties:
+                  listener:
+                    $ref: '#/components/schemas/Listener'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - listeners
+      operationId: deleteListener
+      summary: Delete a listener
+      description: The default pool is kept.
+      responses:
+        '204':
+          description: Deleted.
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /lbaas/listeners/{listener_id}/stats:
+    parameters:
+    - $ref: '#/components/parameters/listener_id'
+    get:
+      tags:
+      - listeners
+      operationId: showListenerStats
+      summary: Show the statistics of a listener
+      responses:
+        '200':
+          description: Always zero.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - stats
+                properties:
+                  stats:
+                    $ref: '#/components/schemas/Stats'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /lbaas/pools:
+    get:
+      tags:
+      - pools
+      operationId: listPools
+      summary: List pools
+      responses:
+        '200':
+          description: Filtered by the query parameters, see "Filtering" in the description.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - pools
+                properties:
+                  pools:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Pool'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - pools
+      operationId: createPool
+      summary: Create a pool
+      description: With listener_id, the pool becomes the default pool of the listener.
+        members and healthmonitor in the body are created with the pool.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - pool
+              properties:
+                pool:
+                  $ref: '#/components/schemas/PoolCreate'
+      responses:
+        '201':
+          description: The pool.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - pool
+                properties:
+                  pool:
+                    $ref: '#/components/schemas/Pool'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /lbaas/pools/{pool_id}:
+    parameters:
+    - $ref: '#/components/parameters/pool_id'
+    get:
+      tags:
+      - pools
+      operationId: showPool
+      summary: Show a pool
+      responses:
+        '200':
+          description: The pool.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - pool
+                properties:
+                  pool:
+                    $ref: '#/components/schemas/Pool'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      tags:
+      - pools
+      operationId: updatePool
+      summary: Update a pool
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - pool
+              properties:
+                pool:
+                  $ref: '#/components/schemas/PoolUpdate'
+      responses:
+        '200':
+          description: The pool.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - pool
+                properties:
+                  pool:
+                    $ref: '#/components/schemas/Pool'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - pools
+      operationId: deletePool
+      summary: Delete a pool
+      description: Deletes its members and health monitor, and clears default_pool_id
+        of the listeners using it.
+      responses:
+        '204':
+          description: Deleted.
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /lbaas/pools/{pool_id}/members:
+    parameters:
+    - $ref: '#/components/parameters/pool_id'
+    get:
+      tags:
+      - members
+      operationId: listMembers
+      summary: List the members of a pool
+      responses:
+        '200':
+          description: Filtered by the query parameters, see "Filtering" in the description.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - members
+                properties:
+                  members:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Member'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - members
+      operationId: createMember
+      summary: Add a member to a pool
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - member
+              properties:
+                member:
+                  $ref: '#/components/schemas/MemberCreate'
+      responses:
+        '201':
+          description: The member.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - member
+                properties:
+                  member:
+                    $ref: '#/components/schemas/Member'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      tags:
+      - members
+      operationId: replaceMembers
+      summary: Replace the members of a pool
+      description: Members with the address and protocol_port of an existing member
+        keep their id and get the updatable attributes given; the others are created;
+        members not listed are deleted.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - members
+              properties:
+                members:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/MemberCreate'
+      responses:
+        '202':
+          description: Accepted, already applied.
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /lbaas/pools/{pool_id}/members/{member_id}:
+    parameters:
+    - $ref: '#/components/parameters/pool_id'
+    - $ref: '#/components/parameters/member_id'
+    get:
+      tags:
+      - members
+      operationId: showMember
+      summary: Show a member
+      responses:
+        '200':
+          description: The member.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - member
+                properties:
+                  member:
+                    $ref: '#/components/schemas/Member'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      tags:
+      - members
+      operationId: updateMember
+      summary: Update a member
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - member
+              properties:
+                member:
+                  $ref: '#/components/schemas/MemberUpdate'
+      responses:
+        '200':
+          description: The member.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - member
+                properties:
+                  member:
+                    $ref: '#/components/schemas/Member'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - members
+      operationId: deleteMember
+      summary: Delete a member
+      responses:
+        '204':
+          description: Deleted.
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /lbaas/healthmonitors:
+    get:
+      tags:
+      - health-monitors
+      operationId: listHealthMonitors
+      summary: List healthmonitors
+      responses:
+        '200':
+          description: Filtered by the query parameters, see "Filtering" in the description.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - healthmonitors
+                properties:
+                  healthmonitors:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/HealthMonitor'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - health-monitors
+      operationId: createHealthMonitor
+      summary: Create a healthmonitor
+      description: A pool has at most one health monitor. OVN checks each member
+        from a port the provider creates on the member subnet (device_owner ovn-lb-hm:distributed).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - healthmonitor
+              properties:
+                healthmonitor:
+                  $ref: '#/components/schemas/HealthMonitorCreate'
+      responses:
+        '201':
+          description: The healthmonitor.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - healthmonitor
+                properties:
+                  healthmonitor:
+                    $ref: '#/components/schemas/HealthMonitor'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /lbaas/healthmonitors/{healthmonitor_id}:
+    parameters:
+    - $ref: '#/components/parameters/healthmonitor_id'
+    get:
+      tags:
+      - health-monitors
+      operationId: showHealthMonitor
+      summary: Show a healthmonitor
+      responses:
+        '200':
+          description: The healthmonitor.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - healthmonitor
+                properties:
+                  healthmonitor:
+                    $ref: '#/components/schemas/HealthMonitor'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      tags:
+      - health-monitors
+      operationId: updateHealthMonitor
+      summary: Update a healthmonitor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - healthmonitor
+              properties:
+                healthmonitor:
+                  $ref: '#/components/schemas/HealthMonitorUpdate'
+      responses:
+        '200':
+          description: The healthmonitor.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - healthmonitor
+                properties:
+                  healthmonitor:
+                    $ref: '#/components/schemas/HealthMonitor'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - health-monitors
+      operationId: deleteHealthMonitor
+      summary: Delete a healthmonitor
+      responses:
+        '204':
+          description: Deleted.
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /lbaas/providers:
+    get:
+      tags:
+      - general
+      operationId: listProviders
+      summary: List providers
+      responses:
+        '200':
+          description: The single provider, ovn.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - providers
+                properties:
+                  providers:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                          const: ovn
+                        description:
+                          type: string
+        default:
+          $ref: '#/components/responses/Error'
+  /lbaas/providers/{provider}/flavor_capabilities:
+    parameters:
+    - $ref: '#/components/parameters/provider'
+    get:
+      tags:
+      - general
+      operationId: listFlavorCapabilities
+      summary: List the flavor capabilities of a provider
+      responses:
+        '200':
+          description: Always empty.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - flavor_capabilities
+                properties:
+                  flavor_capabilities:
+                    type: array
+                    items:
+                      type: object
+        '400':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /lbaas/providers/{provider}/availability_zone_capabilities:
+    parameters:
+    - $ref: '#/components/parameters/provider'
+    get:
+      tags:
+      - general
+      operationId: listAvailabilityZoneCapabilities
+      summary: List the availability zone capabilities of a provider
+      responses:
+        '200':
+          description: Always empty.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - availability_zone_capabilities
+                properties:
+                  availability_zone_capabilities:
+                    type: array
+                    items:
+                      type: object
+        '400':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /lbaas/flavors:
+    get:
+      tags:
+      - general
+      operationId: listFlavors
+      summary: List flavors
+      responses:
+        '200':
+          description: Always empty.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - flavors
+                properties:
+                  flavors:
+                    type: array
+                    items:
+                      type: object
+        default:
+          $ref: '#/components/responses/Error'
+  /lbaas/flavorprofiles:
+    get:
+      tags:
+      - general
+      operationId: listFlavorProfiles
+      summary: List flavorprofiles
+      responses:
+        '200':
+          description: Always empty.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - flavorprofiles
+                properties:
+                  flavorprofiles:
+                    type: array
+                    items:
+                      type: object
+        default:
+          $ref: '#/components/responses/Error'
+  /lbaas/availabilityzones:
+    get:
+      tags:
+      - general
+      operationId: listAvailabilityZones
+      summary: List availabilityzones
+      responses:
+        '200':
+          description: Always empty.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - availability_zones
+                properties:
+                  availability_zones:
+                    type: array
+                    items:
+                      type: object
+        default:
+          $ref: '#/components/responses/Error'
+  /lbaas/availabilityzoneprofiles:
+    get:
+      tags:
+      - general
+      operationId: listAvailabilityZoneProfiles
+      summary: List availabilityzoneprofiles
+      responses:
+        '200':
+          description: Always empty.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - availability_zone_profiles
+                properties:
+                  availability_zone_profiles:
+                    type: array
+                    items:
+                      type: object
+        default:
+          $ref: '#/components/responses/Error'
+  /lbaas/l7policies:
+    get:
+      tags:
+      - general
+      operationId: listL7Policies
+      summary: List L7 policies
+      responses:
+        '200':
+          description: Always empty.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - l7policies
+                properties:
+                  l7policies:
+                    type: array
+                    items:
+                      type: object
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - general
+      operationId: createL7Policy
+      summary: Create an L7 policy
+      description: Not supported by the ovn provider.
+      responses:
+        '400':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /lbaas/quotas:
+    get:
+      tags:
+      - general
+      operationId: listQuotas
+      summary: List quotas
+      responses:
+        '200':
+          description: The quota of the single tenant.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - quotas
+                properties:
+                  quotas:
+                    type: array
+                    items:
+                      allOf:
+                      - $ref: '#/components/schemas/Quota'
+                      - type: object
+                        properties:
+                          project_id:
+                            type: string
+        default:
+          $ref: '#/components/responses/Error'
+  /lbaas/quotas/defaults:
+    get:
+      tags:
+      - general
+      operationId: showDefaultQuota
+      summary: Show the default quota
+      responses:
+        '200':
+          description: Unlimited.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - quota
+                properties:
+                  quota:
+                    $ref: '#/components/schemas/Quota'
+        default:
+          $ref: '#/components/responses/Error'
+  /lbaas/quotas/{project_id}:
+    parameters:
+    - $ref: '#/components/parameters/project_id'
+    get:
+      tags:
+      - general
+      operationId: showProjectQuota
+      summary: Show the quota of a project
+      responses:
+        '200':
+          description: Unlimited.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - quota
+                properties:
+                  quota:
+                    $ref: '#/components/schemas/Quota'
+        default:
+          $ref: '#/components/responses/Error'
+components:
+  securitySchemes:
+    token:
+      type: apiKey
+      in: header
+      name: X-Auth-Token
+      description: Token from `POST /v2.0/tokens` of the Identity API.
+  parameters:
+    loadbalancer_id:
+      name: loadbalancer_id
+      in: path
+      required: true
+      schema:
+        type: string
+    listener_id:
+      name: listener_id
+      in: path
+      required: true
+      schema:
+        type: string
+    pool_id:
+      name: pool_id
+      in: path
+      required: true
+      schema:
+        type: string
+    member_id:
+      name: member_id
+      in: path
+      required: true
+      schema:
+        type: string
+    healthmonitor_id:
+      name: healthmonitor_id
+      in: path
+      required: true
+      schema:
+        type: string
+    project_id:
+      name: project_id
+      in: path
+      required: true
+      schema:
+        type: string
+    provider:
+      name: provider
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Only ovn; others answer 400.
+  responses:
+    Error:
+      description: An error. 400 for invalid input or a feature the ovn provider
+        does not support, 403 for a missing or invalid token, 404 for an unknown
+        path or resource, 405 for an unsupported method, 409 for a conflict with
+        the current state, 500 for any other failure.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    LoadBalancer:
+      type: object
+      required:
+      - id
+      - name
+      - admin_state_up
+      - project_id
+      - tenant_id
+      - provisioning_status
+      - operating_status
+      - tags
+      - created_at
+      - updated_at
+      - description
+      - provider
+      - flavor_id
+      - availability_zone
+      - vip_address
+      - vip_network_id
+      - vip_subnet_id
+      - vip_port_id
+      - vip_qos_policy_id
+      - vip_vnic_type
+      - vip_sg_ids
+      - additional_vips
+      - listeners
+      - pools
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        admin_state_up:
+          type: boolean
+        project_id:
+          type: string
+          description: The single provider tenant.
+        tenant_id:
+          type: string
+          description: Same as project_id.
+        provisioning_status:
+          type: string
+          enum:
+          - ACTIVE
+          description: 'Always ACTIVE: changes are applied before the response.'
+        operating_status:
+          type: string
+          enum:
+          - ONLINE
+          - OFFLINE
+          - DEGRADED
+          - ERROR
+          - NO_MONITOR
+        tags:
+          type: array
+          items:
+            type: string
+          description: Free form tags.
+        created_at:
+          type:
+          - string
+          - 'null'
+          description: UTC, no zone suffix.
+        updated_at:
+          type:
+          - string
+          - 'null'
+        description:
+          type: string
+        provider:
+          type: string
+          const: ovn
+        flavor_id:
+          type: 'null'
+        availability_zone:
+          type: 'null'
+        vip_address:
+          type: string
+        vip_network_id:
+          type: string
+          format: uuid
+        vip_subnet_id:
+          type: string
+          format: uuid
+        vip_port_id:
+          type: string
+          format: uuid
+        vip_qos_policy_id:
+          type: 'null'
+        vip_vnic_type:
+          type: string
+          const: normal
+        vip_sg_ids:
+          type: array
+          maxItems: 0
+        additional_vips:
+          type: array
+          maxItems: 0
+        listeners:
+          type: array
+          items:
+            type: object
+            required:
+            - id
+            properties:
+              id:
+                type: string
+                format: uuid
+        pools:
+          type: array
+          items:
+            type: object
+            required:
+            - id
+            properties:
+              id:
+                type: string
+                format: uuid
+    LoadBalancerCreate:
+      type: object
+      description: One of vip_subnet_id, vip_network_id and vip_port_id is required.
+      properties:
+        name:
+          type: string
+          default: ''
+        description:
+          type: string
+          default: ''
+        admin_state_up:
+          type: boolean
+          default: true
+        tags:
+          type: array
+          items:
+            type: string
+          description: Free form tags.
+        project_id:
+          type: string
+          description: Accepted and ignored.
+        tenant_id:
+          type: string
+          description: Accepted and ignored.
+        vip_subnet_id:
+          type: string
+          description: Subnet of the VIP.
+        vip_network_id:
+          type: string
+          description: Network of the VIP; its subnet is used.
+        vip_port_id:
+          type: string
+          description: An existing port to use as VIP. It is kept when the load balancer
+            is deleted, and its floating IPs become load balancer VIPs.
+        vip_address:
+          type: string
+          description: Address in the VIP subnet; picked by the provider when missing.
+        provider:
+          const: ovn
+          description: 'Not supported by the ovn provider: only this value.'
+        flavor_id:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        availability_zone:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        vip_qos_policy_id:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        vip_sg_ids:
+          type:
+          - array
+          - 'null'
+          maxItems: 0
+          description: 'Not supported by the ovn provider: only empty.'
+        vip_vnic_type:
+          const: normal
+          description: 'Not supported by the ovn provider: only this value.'
+        additional_vips:
+          type:
+          - array
+          - 'null'
+          maxItems: 0
+          description: 'Not supported by the ovn provider: only empty.'
+        listeners:
+          type: array
+          items:
+            $ref: '#/components/schemas/ListenerCreateNested'
+          description: Fully populated create.
+        pools:
+          type: array
+          items:
+            $ref: '#/components/schemas/PoolCreateNested'
+      additionalProperties: false
+    LoadBalancerUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+          default: ''
+        description:
+          type: string
+          default: ''
+        admin_state_up:
+          type: boolean
+          default: true
+        tags:
+          type: array
+          items:
+            type: string
+          description: Free form tags.
+        vip_qos_policy_id:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        vip_sg_ids:
+          type:
+          - array
+          - 'null'
+          maxItems: 0
+          description: 'Not supported by the ovn provider: only empty.'
+        project_id:
+          type: string
+          description: Accepted and ignored.
+        tenant_id:
+          type: string
+          description: Accepted and ignored.
+      additionalProperties: false
+    Listener:
+      type: object
+      required:
+      - id
+      - name
+      - admin_state_up
+      - project_id
+      - tenant_id
+      - provisioning_status
+      - operating_status
+      - tags
+      - created_at
+      - updated_at
+      - description
+      - protocol
+      - protocol_port
+      - default_pool_id
+      - loadbalancers
+      - connection_limit
+      - timeout_client_data
+      - timeout_member_connect
+      - timeout_member_data
+      - timeout_tcp_inspect
+      - l7policies
+      - insert_headers
+      - allowed_cidrs
+      - default_tls_container_ref
+      - sni_container_refs
+      - client_ca_tls_container_ref
+      - client_authentication
+      - client_crl_container_ref
+      - tls_ciphers
+      - tls_versions
+      - alpn_protocols
+      - hsts_max_age
+      - hsts_include_subdomains
+      - hsts_preload
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        admin_state_up:
+          type: boolean
+        project_id:
+          type: string
+          description: The single provider tenant.
+        tenant_id:
+          type: string
+          description: Same as project_id.
+        provisioning_status:
+          type: string
+          enum:
+          - ACTIVE
+          description: 'Always ACTIVE: changes are applied before the response.'
+        operating_status:
+          type: string
+          enum:
+          - ONLINE
+          - OFFLINE
+          - DEGRADED
+          - ERROR
+          - NO_MONITOR
+        tags:
+          type: array
+          items:
+            type: string
+          description: Free form tags.
+        created_at:
+          type:
+          - string
+          - 'null'
+          description: UTC, no zone suffix.
+        updated_at:
+          type:
+          - string
+          - 'null'
+        description:
+          type: string
+        protocol:
+          type: string
+          enum:
+          - TCP
+          - UDP
+          - SCTP
+          description: HTTP, HTTPS, TERMINATED_HTTPS and PROMETHEUS are rejected
+            with 400.
+        protocol_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        default_pool_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        loadbalancers:
+          type: array
+          items:
+            type: object
+            required:
+            - id
+            properties:
+              id:
+                type: string
+                format: uuid
+        connection_limit:
+          type: integer
+          const: -1
+        timeout_client_data:
+          type: integer
+          description: Stored, not enforced.
+        timeout_member_connect:
+          type: integer
+          description: Stored, not enforced.
+        timeout_member_data:
+          type: integer
+          description: Stored, not enforced.
+        timeout_tcp_inspect:
+          type: integer
+          description: Stored, not enforced.
+        l7policies:
+          type: array
+          maxItems: 0
+        insert_headers:
+          type: object
+          maxProperties: 0
+        allowed_cidrs:
+          type: 'null'
+        default_tls_container_ref:
+          type: 'null'
+        sni_container_refs:
+          type: array
+          maxItems: 0
+        client_ca_tls_container_ref:
+          type: 'null'
+        client_authentication:
+          type: string
+          const: NONE
+        client_crl_container_ref:
+          type: 'null'
+        tls_ciphers:
+          type: 'null'
+        tls_versions:
+          type: 'null'
+        alpn_protocols:
+          type: 'null'
+        hsts_max_age:
+          type: 'null'
+        hsts_include_subdomains:
+          type: boolean
+          const: false
+        hsts_preload:
+          type: boolean
+          const: false
+    ListenerCreateNested:
+      type: object
+      required:
+      - protocol
+      - protocol_port
+      properties:
+        name:
+          type: string
+          default: ''
+        description:
+          type: string
+          default: ''
+        admin_state_up:
+          type: boolean
+          default: true
+        tags:
+          type: array
+          items:
+            type: string
+          description: Free form tags.
+        project_id:
+          type: string
+          description: Accepted and ignored.
+        tenant_id:
+          type: string
+          description: Accepted and ignored.
+        protocol:
+          type: string
+          enum:
+          - TCP
+          - UDP
+          - SCTP
+          description: HTTP, HTTPS, TERMINATED_HTTPS and PROMETHEUS are rejected
+            with 400.
+        protocol_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        default_pool_id:
+          type:
+          - string
+          - 'null'
+          description: A pool of the same load balancer and protocol.
+        default_pool:
+          $ref: '#/components/schemas/PoolCreateNested'
+        timeout_client_data:
+          type: integer
+          minimum: 0
+          default: 50000
+        timeout_member_connect:
+          type: integer
+          minimum: 0
+          default: 5000
+        timeout_member_data:
+          type: integer
+          minimum: 0
+          default: 50000
+        timeout_tcp_inspect:
+          type: integer
+          minimum: 0
+          default: 0
+        connection_limit:
+          const: -1
+          description: 'Not supported by the ovn provider: only this value.'
+        allowed_cidrs:
+          type:
+          - array
+          - 'null'
+          maxItems: 0
+          description: 'Not supported by the ovn provider: only empty.'
+        insert_headers:
+          type:
+          - object
+          - 'null'
+          maxProperties: 0
+          description: 'Not supported by the ovn provider: only empty.'
+        default_tls_container_ref:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        sni_container_refs:
+          type:
+          - array
+          - 'null'
+          maxItems: 0
+          description: 'Not supported by the ovn provider: only empty.'
+        client_ca_tls_container_ref:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        client_authentication:
+          const: NONE
+          description: 'Not supported by the ovn provider: only this value.'
+        client_crl_container_ref:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        tls_ciphers:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        tls_versions:
+          type:
+          - array
+          - 'null'
+          maxItems: 0
+          description: 'Not supported by the ovn provider: only empty.'
+        alpn_protocols:
+          type:
+          - array
+          - 'null'
+          maxItems: 0
+          description: 'Not supported by the ovn provider: only empty.'
+        hsts_max_age:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        hsts_include_subdomains:
+          const: false
+          description: 'Not supported by the ovn provider: only this value.'
+        hsts_preload:
+          const: false
+          description: 'Not supported by the ovn provider: only this value.'
+      additionalProperties: false
+    ListenerCreate:
+      type: object
+      required:
+      - loadbalancer_id
+      - protocol
+      - protocol_port
+      properties:
+        name:
+          type: string
+          default: ''
+        description:
+          type: string
+          default: ''
+        admin_state_up:
+          type: boolean
+          default: true
+        tags:
+          type: array
+          items:
+            type: string
+          description: Free form tags.
+        project_id:
+          type: string
+          description: Accepted and ignored.
+        tenant_id:
+          type: string
+          description: Accepted and ignored.
+        protocol:
+          type: string
+          enum:
+          - TCP
+          - UDP
+          - SCTP
+          description: HTTP, HTTPS, TERMINATED_HTTPS and PROMETHEUS are rejected
+            with 400.
+        protocol_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        default_pool_id:
+          type:
+          - string
+          - 'null'
+          description: A pool of the same load balancer and protocol.
+        default_pool:
+          $ref: '#/components/schemas/PoolCreateNested'
+        timeout_client_data:
+          type: integer
+          minimum: 0
+          default: 50000
+        timeout_member_connect:
+          type: integer
+          minimum: 0
+          default: 5000
+        timeout_member_data:
+          type: integer
+          minimum: 0
+          default: 50000
+        timeout_tcp_inspect:
+          type: integer
+          minimum: 0
+          default: 0
+        connection_limit:
+          const: -1
+          description: 'Not supported by the ovn provider: only this value.'
+        allowed_cidrs:
+          type:
+          - array
+          - 'null'
+          maxItems: 0
+          description: 'Not supported by the ovn provider: only empty.'
+        insert_headers:
+          type:
+          - object
+          - 'null'
+          maxProperties: 0
+          description: 'Not supported by the ovn provider: only empty.'
+        default_tls_container_ref:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        sni_container_refs:
+          type:
+          - array
+          - 'null'
+          maxItems: 0
+          description: 'Not supported by the ovn provider: only empty.'
+        client_ca_tls_container_ref:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        client_authentication:
+          const: NONE
+          description: 'Not supported by the ovn provider: only this value.'
+        client_crl_container_ref:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        tls_ciphers:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        tls_versions:
+          type:
+          - array
+          - 'null'
+          maxItems: 0
+          description: 'Not supported by the ovn provider: only empty.'
+        alpn_protocols:
+          type:
+          - array
+          - 'null'
+          maxItems: 0
+          description: 'Not supported by the ovn provider: only empty.'
+        hsts_max_age:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        hsts_include_subdomains:
+          const: false
+          description: 'Not supported by the ovn provider: only this value.'
+        hsts_preload:
+          const: false
+          description: 'Not supported by the ovn provider: only this value.'
+        loadbalancer_id:
+          type: string
+          format: uuid
+      additionalProperties: false
+    ListenerUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+          default: ''
+        description:
+          type: string
+          default: ''
+        admin_state_up:
+          type: boolean
+          default: true
+        tags:
+          type: array
+          items:
+            type: string
+          description: Free form tags.
+        project_id:
+          type: string
+          description: Accepted and ignored.
+        tenant_id:
+          type: string
+          description: Accepted and ignored.
+        default_pool_id:
+          type:
+          - string
+          - 'null'
+          description: A pool of the same load balancer and protocol.
+        timeout_client_data:
+          type: integer
+          minimum: 0
+          default: 50000
+        timeout_member_connect:
+          type: integer
+          minimum: 0
+          default: 5000
+        timeout_member_data:
+          type: integer
+          minimum: 0
+          default: 50000
+        timeout_tcp_inspect:
+          type: integer
+          minimum: 0
+          default: 0
+        connection_limit:
+          const: -1
+          description: 'Not supported by the ovn provider: only this value.'
+        allowed_cidrs:
+          type:
+          - array
+          - 'null'
+          maxItems: 0
+          description: 'Not supported by the ovn provider: only empty.'
+        insert_headers:
+          type:
+          - object
+          - 'null'
+          maxProperties: 0
+          description: 'Not supported by the ovn provider: only empty.'
+        default_tls_container_ref:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        sni_container_refs:
+          type:
+          - array
+          - 'null'
+          maxItems: 0
+          description: 'Not supported by the ovn provider: only empty.'
+        client_ca_tls_container_ref:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        client_authentication:
+          const: NONE
+          description: 'Not supported by the ovn provider: only this value.'
+        client_crl_container_ref:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        tls_ciphers:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        tls_versions:
+          type:
+          - array
+          - 'null'
+          maxItems: 0
+          description: 'Not supported by the ovn provider: only empty.'
+        alpn_protocols:
+          type:
+          - array
+          - 'null'
+          maxItems: 0
+          description: 'Not supported by the ovn provider: only empty.'
+        hsts_max_age:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        hsts_include_subdomains:
+          const: false
+          description: 'Not supported by the ovn provider: only this value.'
+        hsts_preload:
+          const: false
+          description: 'Not supported by the ovn provider: only this value.'
+      additionalProperties: false
+    Pool:
+      type: object
+      required:
+      - id
+      - name
+      - admin_state_up
+      - project_id
+      - tenant_id
+      - provisioning_status
+      - operating_status
+      - tags
+      - created_at
+      - updated_at
+      - description
+      - protocol
+      - lb_algorithm
+      - session_persistence
+      - healthmonitor_id
+      - listeners
+      - loadbalancers
+      - members
+      - tls_enabled
+      - tls_container_ref
+      - ca_tls_container_ref
+      - crl_container_ref
+      - tls_ciphers
+      - tls_versions
+      - alpn_protocols
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        admin_state_up:
+          type: boolean
+        project_id:
+          type: string
+          description: The single provider tenant.
+        tenant_id:
+          type: string
+          description: Same as project_id.
+        provisioning_status:
+          type: string
+          enum:
+          - ACTIVE
+          description: 'Always ACTIVE: changes are applied before the response.'
+        operating_status:
+          type: string
+          enum:
+          - ONLINE
+          - OFFLINE
+          - DEGRADED
+          - ERROR
+          - NO_MONITOR
+        tags:
+          type: array
+          items:
+            type: string
+          description: Free form tags.
+        created_at:
+          type:
+          - string
+          - 'null'
+          description: UTC, no zone suffix.
+        updated_at:
+          type:
+          - string
+          - 'null'
+        description:
+          type: string
+        protocol:
+          type: string
+          enum:
+          - TCP
+          - UDP
+          - SCTP
+          description: HTTP, HTTPS, TERMINATED_HTTPS and PROMETHEUS are rejected
+            with 400.
+        lb_algorithm:
+          type: string
+          const: SOURCE_IP_PORT
+        session_persistence:
+          type: 'null'
+        healthmonitor_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        listeners:
+          type: array
+          items:
+            type: object
+            required:
+            - id
+            properties:
+              id:
+                type: string
+                format: uuid
+        loadbalancers:
+          type: array
+          items:
+            type: object
+            required:
+            - id
+            properties:
+              id:
+                type: string
+                format: uuid
+        members:
+          type: array
+          items:
+            type: object
+            required:
+            - id
+            properties:
+              id:
+                type: string
+                format: uuid
+        tls_enabled:
+          type: boolean
+          const: false
+        tls_container_ref:
+          type: 'null'
+        ca_tls_container_ref:
+          type: 'null'
+        crl_container_ref:
+          type: 'null'
+        tls_ciphers:
+          type: 'null'
+        tls_versions:
+          type: 'null'
+        alpn_protocols:
+          type: 'null'
+    PoolCreateNested:
+      type: object
+      required:
+      - protocol
+      - lb_algorithm
+      properties:
+        name:
+          type: string
+          default: ''
+        description:
+          type: string
+          default: ''
+        admin_state_up:
+          type: boolean
+          default: true
+        tags:
+          type: array
+          items:
+            type: string
+          description: Free form tags.
+        project_id:
+          type: string
+          description: Accepted and ignored.
+        tenant_id:
+          type: string
+          description: Accepted and ignored.
+        protocol:
+          type: string
+          enum:
+          - TCP
+          - UDP
+          - SCTP
+          description: HTTP, HTTPS, TERMINATED_HTTPS and PROMETHEUS are rejected
+            with 400.
+        lb_algorithm:
+          type: string
+          enum:
+          - SOURCE_IP_PORT
+          description: ROUND_ROBIN, LEAST_CONNECTIONS and SOURCE_IP are rejected
+            with 400.
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/MemberCreate'
+        healthmonitor:
+          $ref: '#/components/schemas/HealthMonitorCreateNested'
+        session_persistence:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        tls_enabled:
+          const: false
+          description: 'Not supported by the ovn provider: only this value.'
+        tls_container_ref:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        ca_tls_container_ref:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        crl_container_ref:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        tls_ciphers:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        tls_versions:
+          type:
+          - array
+          - 'null'
+          maxItems: 0
+          description: 'Not supported by the ovn provider: only empty.'
+        alpn_protocols:
+          type:
+          - array
+          - 'null'
+          maxItems: 0
+          description: 'Not supported by the ovn provider: only empty.'
+      additionalProperties: false
+    PoolCreate:
+      type: object
+      description: listener_id or loadbalancer_id is required.
+      required:
+      - protocol
+      - lb_algorithm
+      properties:
+        name:
+          type: string
+          default: ''
+        description:
+          type: string
+          default: ''
+        admin_state_up:
+          type: boolean
+          default: true
+        tags:
+          type: array
+          items:
+            type: string
+          description: Free form tags.
+        project_id:
+          type: string
+          description: Accepted and ignored.
+        tenant_id:
+          type: string
+          description: Accepted and ignored.
+        protocol:
+          type: string
+          enum:
+          - TCP
+          - UDP
+          - SCTP
+          description: HTTP, HTTPS, TERMINATED_HTTPS and PROMETHEUS are rejected
+            with 400.
+        lb_algorithm:
+          type: string
+          enum:
+          - SOURCE_IP_PORT
+          description: ROUND_ROBIN, LEAST_CONNECTIONS and SOURCE_IP are rejected
+            with 400.
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/MemberCreate'
+        healthmonitor:
+          $ref: '#/components/schemas/HealthMonitorCreateNested'
+        session_persistence:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        tls_enabled:
+          const: false
+          description: 'Not supported by the ovn provider: only this value.'
+        tls_container_ref:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        ca_tls_container_ref:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        crl_container_ref:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        tls_ciphers:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        tls_versions:
+          type:
+          - array
+          - 'null'
+          maxItems: 0
+          description: 'Not supported by the ovn provider: only empty.'
+        alpn_protocols:
+          type:
+          - array
+          - 'null'
+          maxItems: 0
+          description: 'Not supported by the ovn provider: only empty.'
+        listener_id:
+          type: string
+          format: uuid
+        loadbalancer_id:
+          type: string
+          format: uuid
+      additionalProperties: false
+    PoolUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+          default: ''
+        description:
+          type: string
+          default: ''
+        admin_state_up:
+          type: boolean
+          default: true
+        tags:
+          type: array
+          items:
+            type: string
+          description: Free form tags.
+        project_id:
+          type: string
+          description: Accepted and ignored.
+        tenant_id:
+          type: string
+          description: Accepted and ignored.
+        lb_algorithm:
+          type: string
+          enum:
+          - SOURCE_IP_PORT
+          description: ROUND_ROBIN, LEAST_CONNECTIONS and SOURCE_IP are rejected
+            with 400.
+        session_persistence:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        tls_enabled:
+          const: false
+          description: 'Not supported by the ovn provider: only this value.'
+        tls_container_ref:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        ca_tls_container_ref:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        crl_container_ref:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        tls_ciphers:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        tls_versions:
+          type:
+          - array
+          - 'null'
+          maxItems: 0
+          description: 'Not supported by the ovn provider: only empty.'
+        alpn_protocols:
+          type:
+          - array
+          - 'null'
+          maxItems: 0
+          description: 'Not supported by the ovn provider: only empty.'
+      additionalProperties: false
+    Member:
+      type: object
+      required:
+      - id
+      - name
+      - admin_state_up
+      - project_id
+      - tenant_id
+      - provisioning_status
+      - operating_status
+      - tags
+      - created_at
+      - updated_at
+      - address
+      - protocol_port
+      - subnet_id
+      - weight
+      - backup
+      - monitor_address
+      - monitor_port
+      - vnic_type
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        admin_state_up:
+          type: boolean
+        project_id:
+          type: string
+          description: The single provider tenant.
+        tenant_id:
+          type: string
+          description: Same as project_id.
+        provisioning_status:
+          type: string
+          enum:
+          - ACTIVE
+          description: 'Always ACTIVE: changes are applied before the response.'
+        operating_status:
+          type: string
+          enum:
+          - ONLINE
+          - OFFLINE
+          - DEGRADED
+          - ERROR
+          - NO_MONITOR
+        tags:
+          type: array
+          items:
+            type: string
+          description: Free form tags.
+        created_at:
+          type:
+          - string
+          - 'null'
+          description: UTC, no zone suffix.
+        updated_at:
+          type:
+          - string
+          - 'null'
+        address:
+          type: string
+        protocol_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        subnet_id:
+          type: string
+          format: uuid
+        weight:
+          type: integer
+          enum:
+          - 0
+          - 1
+        backup:
+          type: boolean
+          const: false
+        monitor_address:
+          type: 'null'
+        monitor_port:
+          type: 'null'
+        vnic_type:
+          type: string
+          const: normal
+    MemberCreate:
+      type: object
+      required:
+      - address
+      - protocol_port
+      properties:
+        name:
+          type: string
+          default: ''
+        admin_state_up:
+          type: boolean
+          default: true
+        tags:
+          type: array
+          items:
+            type: string
+          description: Free form tags.
+        project_id:
+          type: string
+          description: Accepted and ignored.
+        tenant_id:
+          type: string
+          description: Accepted and ignored.
+        address:
+          type: string
+          description: IPv4 or IPv6, same family as VIP.
+        protocol_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        subnet_id:
+          type: string
+          description: The VIP subnet or a subnet routed to it by the same router.
+            Found from the address when missing.
+        weight:
+          type: integer
+          minimum: 0
+          maximum: 1
+          default: 1
+          description: 'OVN has no weighted backends: 0 takes the member out of rotation.'
+        request_sriov:
+          const: false
+          description: 'Not supported by the ovn provider: only this value.'
+        backup:
+          const: false
+          description: 'Not supported by the ovn provider: only this value.'
+        monitor_address:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        monitor_port:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+      additionalProperties: false
+    MemberUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+          default: ''
+        admin_state_up:
+          type: boolean
+          default: true
+        tags:
+          type: array
+          items:
+            type: string
+          description: Free form tags.
+        project_id:
+          type: string
+          description: Accepted and ignored.
+        tenant_id:
+          type: string
+          description: Accepted and ignored.
+        weight:
+          type: integer
+          minimum: 0
+          maximum: 1
+          default: 1
+          description: 'OVN has no weighted backends: 0 takes the member out of rotation.'
+        backup:
+          const: false
+          description: 'Not supported by the ovn provider: only this value.'
+        monitor_address:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        monitor_port:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+      additionalProperties: false
+    HealthMonitor:
+      type: object
+      required:
+      - id
+      - name
+      - admin_state_up
+      - project_id
+      - tenant_id
+      - provisioning_status
+      - operating_status
+      - tags
+      - created_at
+      - updated_at
+      - type
+      - delay
+      - timeout
+      - max_retries
+      - max_retries_down
+      - http_method
+      - http_version
+      - url_path
+      - expected_codes
+      - domain_name
+      - pools
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        admin_state_up:
+          type: boolean
+        project_id:
+          type: string
+          description: The single provider tenant.
+        tenant_id:
+          type: string
+          description: Same as project_id.
+        provisioning_status:
+          type: string
+          enum:
+          - ACTIVE
+          description: 'Always ACTIVE: changes are applied before the response.'
+        operating_status:
+          type: string
+          enum:
+          - ONLINE
+          - OFFLINE
+          - DEGRADED
+          - ERROR
+          - NO_MONITOR
+        tags:
+          type: array
+          items:
+            type: string
+          description: Free form tags.
+        created_at:
+          type:
+          - string
+          - 'null'
+          description: UTC, no zone suffix.
+        updated_at:
+          type:
+          - string
+          - 'null'
+        type:
+          type: string
+          enum:
+          - TCP
+          - UDP-CONNECT
+        delay:
+          type: integer
+        timeout:
+          type: integer
+        max_retries:
+          type: integer
+        max_retries_down:
+          type: integer
+        http_method:
+          type: 'null'
+        http_version:
+          type: 'null'
+        url_path:
+          type: 'null'
+        expected_codes:
+          type: 'null'
+        domain_name:
+          type: 'null'
+        pools:
+          type: array
+          items:
+            type: object
+            required:
+            - id
+            properties:
+              id:
+                type: string
+                format: uuid
+    HealthMonitorCreateNested:
+      type: object
+      required:
+      - type
+      - delay
+      - timeout
+      - max_retries
+      properties:
+        name:
+          type: string
+          default: ''
+        admin_state_up:
+          type: boolean
+          default: true
+        tags:
+          type: array
+          items:
+            type: string
+          description: Free form tags.
+        project_id:
+          type: string
+          description: Accepted and ignored.
+        tenant_id:
+          type: string
+          description: Accepted and ignored.
+        type:
+          type: string
+          enum:
+          - TCP
+          - UDP-CONNECT
+          description: TCP for TCP pools, UDP-CONNECT for UDP pools. Not supported
+            for SCTP pools and IPv6 load balancers.
+        delay:
+          type: integer
+          minimum: 1
+          description: Seconds between checks.
+        timeout:
+          type: integer
+          minimum: 1
+          description: Not more than delay.
+        max_retries:
+          type: integer
+          minimum: 1
+          maximum: 10
+        max_retries_down:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 3
+        http_method:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        http_version:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        url_path:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        expected_codes:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        domain_name:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+      additionalProperties: false
+    HealthMonitorCreate:
+      type: object
+      required:
+      - pool_id
+      - type
+      - delay
+      - timeout
+      - max_retries
+      properties:
+        name:
+          type: string
+          default: ''
+        admin_state_up:
+          type: boolean
+          default: true
+        tags:
+          type: array
+          items:
+            type: string
+          description: Free form tags.
+        project_id:
+          type: string
+          description: Accepted and ignored.
+        tenant_id:
+          type: string
+          description: Accepted and ignored.
+        type:
+          type: string
+          enum:
+          - TCP
+          - UDP-CONNECT
+          description: TCP for TCP pools, UDP-CONNECT for UDP pools. Not supported
+            for SCTP pools and IPv6 load balancers.
+        delay:
+          type: integer
+          minimum: 1
+          description: Seconds between checks.
+        timeout:
+          type: integer
+          minimum: 1
+          description: Not more than delay.
+        max_retries:
+          type: integer
+          minimum: 1
+          maximum: 10
+        max_retries_down:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 3
+        http_method:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        http_version:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        url_path:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        expected_codes:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        domain_name:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        pool_id:
+          type: string
+          format: uuid
+      additionalProperties: false
+    HealthMonitorUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+          default: ''
+        admin_state_up:
+          type: boolean
+          default: true
+        tags:
+          type: array
+          items:
+            type: string
+          description: Free form tags.
+        project_id:
+          type: string
+          description: Accepted and ignored.
+        tenant_id:
+          type: string
+          description: Accepted and ignored.
+        delay:
+          type: integer
+          minimum: 1
+          description: Seconds between checks.
+        timeout:
+          type: integer
+          minimum: 1
+          description: Not more than delay.
+        max_retries:
+          type: integer
+          minimum: 1
+          maximum: 10
+        max_retries_down:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 3
+        http_method:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        http_version:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        url_path:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        expected_codes:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+        domain_name:
+          type: 'null'
+          description: 'Not supported by the ovn provider: only null.'
+      additionalProperties: false
+    Stats:
+      type: object
+      description: 'OVN keeps no counters: always 0.'
+      required:
+      - bytes_in
+      - bytes_out
+      - active_connections
+      - total_connections
+      - request_errors
+      properties:
+        bytes_in:
+          type: integer
+          const: 0
+        bytes_out:
+          type: integer
+          const: 0
+        active_connections:
+          type: integer
+          const: 0
+        total_connections:
+          type: integer
+          const: 0
+        request_errors:
+          type: integer
+          const: 0
+    StatusTree:
+      type: object
+      required:
+      - statuses
+      properties:
+        statuses:
+          type: object
+          required:
+          - loadbalancer
+          properties:
+            loadbalancer:
+              type: object
+              required:
+              - id
+              - operating_status
+              - listeners
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                name:
+                  type: string
+                provisioning_status:
+                  type: string
+                  enum:
+                  - ACTIVE
+                  description: 'Always ACTIVE: changes are applied before the response.'
+                operating_status:
+                  type: string
+                  enum:
+                  - ONLINE
+                  - OFFLINE
+                  - DEGRADED
+                  - ERROR
+                  - NO_MONITOR
+                listeners:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: true
+                pools:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: true
+    Quota:
+      type: object
+      description: Unlimited (-1).
+      required:
+      - load_balancer
+      - loadbalancer
+      - listener
+      - pool
+      - member
+      - health_monitor
+      - healthmonitor
+      - l7policy
+      - l7rule
+      properties:
+        load_balancer:
+          type: integer
+          const: -1
+        loadbalancer:
+          type: integer
+          const: -1
+        listener:
+          type: integer
+          const: -1
+        pool:
+          type: integer
+          const: -1
+        member:
+          type: integer
+          const: -1
+        health_monitor:
+          type: integer
+          const: -1
+        healthmonitor:
+          type: integer
+          const: -1
+        l7policy:
+          type: integer
+          const: -1
+        l7rule:
+          type: integer
+          const: -1
+    Versions:
+      type: object
+      required:
+      - versions
+      properties:
+        versions:
+          type: array
+          items:
+            type: object
+            required:
+            - id
+            - status
+            - links
+            properties:
+              id:
+                type: string
+                const: v2.0
+              status:
+                type: string
+                const: CURRENT
+              updated:
+                type: string
+              links:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    href:
+                      type: string
+                    rel:
+                      type: string
+                      const: self
+    Error:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - message
+          - code
+          - title
+          properties:
+            message:
+              type: string
+              description: What went wrong.
+            code:
+              type: integer
+              description: The HTTP status code.
+            title:
+              type: string
+              description: The HTTP reason phrase.

@@ -13,6 +13,7 @@ import yaml
 from openapi_spec_validator import validate
 
 from handlers import keystone_responses
+from handlers import lbaas_responses
 from handlers import neutron_responses
 from handlers.selecting_handler import RESPONSE_VALUE_KEY
 from handlers.selecting_handler import RESPONSE_VALUE_PARAMETER
@@ -21,6 +22,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SPECS = {
     'docs/openapi/network-v2.yaml': neutron_responses.responses(),
     'docs/openapi/identity-v2.yaml': keystone_responses.responses(),
+    'docs/openapi/load-balancer-v2.yaml': lbaas_responses.responses(),
 }
 HTTP_METHODS = {'get', 'put', 'post', 'delete', 'patch', 'head', 'options'}
 

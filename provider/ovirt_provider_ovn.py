@@ -37,6 +37,7 @@ import ovirt_provider_config
 import version
 
 from handlers.keystone import TokenHandler
+from handlers.load_balancer import LoadBalancerHandler
 from handlers.neutron import NeutronHandler
 from ovirt_provider_config_common import ssl_ciphers_string
 from ovirt_provider_config_common import ssl_enabled
@@ -44,6 +45,7 @@ from ovirt_provider_config_common import ssl_key_file
 from ovirt_provider_config_common import ssl_cert_file
 from ovirt_provider_config_common import neturon_port
 from ovirt_provider_config_common import keystone_port
+from ovirt_provider_config_common import octavia_port
 
 LOG_CONFIG_FILE = '/etc/ovirt-provider-ovn/logger.conf'
 
@@ -127,10 +129,19 @@ def main():
     _ssl_wrap(server_neutron)
     Thread(target=server_neutron.serve_forever).start()
 
+    servers = [server_keystone, server_neutron]
+    if octavia_port():
+        server_octavia = HTTPServerIPv6(
+            ('', octavia_port()), LoadBalancerHandler
+        )
+        _ssl_wrap(server_octavia)
+        Thread(target=server_octavia.serve_forever).start()
+        servers.append(server_octavia)
+
     def kill_handler(signal, frame):
         logging.info('Shutting down http ...')
-        server_keystone.shutdown()
-        server_neutron.shutdown()
+        for server in servers:
+            server.shutdown()
         logging.info('Http shut down successfully, exiting. Bye.')
         logging.shutdown()
 

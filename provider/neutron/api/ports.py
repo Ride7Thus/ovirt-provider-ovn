@@ -161,6 +161,13 @@ class PortsApi(NeutronApiBase):
         network_id = self._get_validated_port_network_id(port, network_id)
         current_mac = ip_utils.get_port_mac(port)
         mac = mac or current_mac
+        if (fixed_ips is not None or mac != current_mac) and (
+            self._is_lb_vip_port(port) or self._is_lb_health_check_port(port)
+        ):
+            raise ConflictError(
+                f'The addresses of port {port_id} are used by a load '
+                'balancer and can not be changed'
+            )
         with self.tx_manager.transaction() as tx:
             self._update_port_values(
                 port.uuid,
@@ -431,6 +438,7 @@ class PortsApi(NeutronApiBase):
     def delete_port(self, port_id):
         lsp = self.ovn_north.get_lsp(lsp_id=port_id)
         validate.port_is_not_connected_to_router(lsp)
+        self._validate_port_not_used_by_load_balancers(lsp)
         if self._is_floating_ip_port(lsp):
             raise ConflictError(
                 f'Port {port_id} belongs to a floating IP, '

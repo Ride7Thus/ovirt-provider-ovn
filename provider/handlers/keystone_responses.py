@@ -31,6 +31,9 @@ from ovirt_provider_config_common import keystone_url
 from ovirt_provider_config_common import keystone_url_with_version
 from ovirt_provider_config_common import neutron_url
 from ovirt_provider_config_common import nova_url_with_version
+from ovirt_provider_config_common import octavia_port
+from ovirt_provider_config_common import octavia_url
+from ovirt_provider_config_common import openstack_octavia_id
 
 
 from handlers.base_handler import BadRequestError
@@ -79,7 +82,7 @@ def post_tokens(content, parameters):
     # successful token creation
     http_code = http_client.OK
 
-    return Response(
+    response = Response(
         {
             'access': {
                 'token': {'id': token, 'expires': _get_token_expires()},
@@ -138,6 +141,25 @@ def post_tokens(content, parameters):
         },
         code=http_code,
     )
+    if octavia_port():
+        octaviaurl = octavia_url()
+        response.body['access']['serviceCatalog'].append(
+            {
+                'endpoints': [
+                    {
+                        'adminURL': octaviaurl,
+                        'internalURL': octaviaurl,
+                        'publicURL': octaviaurl,
+                        'region': region,
+                        'id': openstack_octavia_id(),
+                    }
+                ],
+                'endpoints_links': [],
+                'type': 'load-balancer',
+                'name': 'octavia',
+            }
+        )
+    return response
 
 
 def _get_token_expires():
