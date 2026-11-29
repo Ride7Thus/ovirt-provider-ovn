@@ -59,17 +59,6 @@ To fix, either:
   (and take the network's only subnet when `subnet_id` is null), as Neutron
   does, and document it in the contract.
 
-## A security group rule with remote_ip_prefix needs an explicit ethertype
-
-`POST /v2.0/security-group-rules` with `remote_ip_prefix` but without
-`ethertype` fails with 400 "Conflicting value ethertype None for CIDR ...".
-`docs/openapi/network-v2.yaml` documents `ethertype` as optional with the
-default `IPv4`, and the rule is stored with `IPv4` when there is no prefix;
-the default is applied after the prefix is compared.
-
-To fix: apply the `IPv4` default before validating `remote_ip_prefix`, or
-make `ethertype` required together with `remote_ip_prefix` in the contract.
-
 ## The gateway's default route is listed in routes and replaced by PUT
 
 With an external gateway the provider adds a default route (`0.0.0.0/0` via

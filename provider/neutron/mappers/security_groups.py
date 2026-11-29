@@ -353,8 +353,10 @@ class SecurityGroupRuleMapper(Mapper):
             except AddrFormatError as afe:
                 raise BadRequestError(afe)
 
+            # The same default as rest2row applies when storing the rule
             ether_type = rest_data.get(
-                SecurityGroupRuleMapper.REST_SEC_GROUP_RULE_ETHERTYPE
+                SecurityGroupRuleMapper.REST_SEC_GROUP_RULE_ETHERTYPE,
+                neutron_constants.IPV4_ETHERTYPE,
             )
 
             if ether_type != 'IPv{version}'.format(
