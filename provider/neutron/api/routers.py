@@ -211,18 +211,20 @@ class RoutersApi(NeutronApiBase):
             self._delete_router_interface_by_port(
                 router_id, existing_gw_lsp_id, sync_snat=False
             )
-        self._reserve_network_ip(network_id, gateway_ip)
+        should_external_gw_be_added = (
+            is_updated_gw_different_than_existing
+            or (gateway_subnet and not existing_gw_lsp_id)
+        )
+        # Re-sending the current gateway must not reserve its address again:
+        # removing the gateway releases it once only.
+        if should_external_gw_be_added:
+            self._reserve_network_ip(network_id, gateway_ip)
 
         self.ovn_north.create_ovn_update_command(
             ovnconst.TABLE_LR, router_id
         ).add(ovnconst.ROW_LR_NAME, name, name).add(
             ovnconst.ROW_LR_ENABLED, enabled
         ).execute()
-
-        should_external_gw_be_added = (
-            is_updated_gw_different_than_existing
-            or (gateway_subnet and not existing_gw_lsp_id)
-        )
 
         if should_external_gw_be_added:
             self._add_external_gateway_to_router(

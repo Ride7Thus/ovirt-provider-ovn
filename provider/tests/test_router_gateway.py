@@ -326,3 +326,43 @@ class TestGatewayDefaultRoute(object):
         api.ovn_north.remove_static_route.assert_called_once_with(
             lr, ovnconst.DEFAULT_ROUTE4
         )
+
+
+class TestResendingTheGateway(object):
+    def _setup(self):
+        api = make_api()
+        setup_gateway_network(api, exclude_ips='172.16.0.2')
+        api.ovn_north.get_lsp.return_value = mock.Mock(
+            uuid=uuid.uuid4(), addresses=['router']
+        )
+        api.ovn_north.get_lrp.return_value = Lrp(
+            uuid.uuid4(), 'lrp-' + GW_LSP_NAME, ['172.16.0.2/24']
+        )
+        api.ovn_north.get_lr.return_value = make_router_lr([GW_ROUTE])
+        api._sync_router_snat = mock.Mock()
+        api.get_router = mock.Mock()
+        return api
+
+    @pytest.mark.parametrize('ip_address', [None, '172.16.0.2'])
+    def test_does_not_reserve_the_address_again(self, ip_address):
+        api = self._setup()
+        api.update_router(
+            {
+                'name': 'r1',
+                'external_gateway_info': {
+                    'network_id': GW_NETWORK_ID,
+                    'enable_snat': False,
+                    'external_fixed_ips': [
+                        {'subnet_id': GW_SUBNET_ID, 'ip_address': ip_address}
+                    ],
+                },
+            },
+            ROUTER_ID,
+        )
+        exclude_ips_writes = [
+            c
+            for c in api.ovn_north.db_set.call_args_list
+            if c.args[0] == ovnconst.TABLE_LS
+        ]
+        assert exclude_ips_writes == []
+        api.ovn_north.add_lrp.assert_not_called()
