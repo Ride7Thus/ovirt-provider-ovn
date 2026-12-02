@@ -25,6 +25,7 @@ import ovirt_provider_config
 from auth import Unauthorized
 
 from .plugin import OVirtPlugin
+from .sso import UnauthorizedClient
 from .sso import get_profiles
 from .sso import get_token_info
 from .sso import is_active
@@ -33,6 +34,8 @@ from .sso import extract_authz_name
 from .sso import get_principal_id
 from .api import search_request
 from .api import follow_link
+from .api import get_authenticated_user_id
+from .api import get_user_roles
 
 from ovirt_provider_config import CONFIG_SECTION_OVIRT
 from ovirt_provider_config import KEY_OVIRT_ADMIN_ROLE_ID
@@ -56,14 +59,17 @@ class AuthorizationByRole(OVirtPlugin):
             client_secret=AuthorizationByRole._sso_client_secret(),
         )
 
-        token_info = get_token_info(
-            token=token,
-            engine_url=AuthorizationByRole._engine_url(),
-            ca_file=AuthorizationByRole._engine_ca_file(),
-            timeout=AuthorizationByRole._timeout(),
-            client_id=AuthorizationByRole._sso_client_id(),
-            client_secret=AuthorizationByRole._sso_client_secret(),
-        )
+        try:
+            token_info = get_token_info(
+                token=token,
+                engine_url=AuthorizationByRole._engine_url(),
+                ca_file=AuthorizationByRole._engine_ca_file(),
+                timeout=AuthorizationByRole._timeout(),
+                client_id=AuthorizationByRole._sso_client_id(),
+                client_secret=AuthorizationByRole._sso_client_secret(),
+            )
+        except UnauthorizedClient:
+            return AuthorizationByRole._has_role_by_api(token, role_id)
 
         if not is_active(token_info):
             raise Unauthorized('Token is not active.')
@@ -96,6 +102,28 @@ class AuthorizationByRole(OVirtPlugin):
                     if role['id'] == role_id:
                         return True
         return False
+
+    @staticmethod
+    def _has_role_by_api(token, role_id):
+        """
+        For a token of another SSO client: the engine REST API tells the
+        token's user, so its roles are read directly.
+        """
+        cls = AuthorizationByRole
+        user_id = get_authenticated_user_id(
+            engine_url=cls._engine_url(),
+            token=token,
+            ca_file=cls._engine_ca_file(),
+            timeout=cls._timeout(),
+        )
+        roles = get_user_roles(
+            user_id,
+            engine_url=cls._engine_url(),
+            token=token,
+            ca_file=cls._engine_ca_file(),
+            timeout=cls._timeout(),
+        )
+        return any(role.get('id') == role_id for role in roles)
 
 
 def _encode(string):

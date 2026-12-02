@@ -41,39 +41,6 @@ behavior in `docs/specs/nlb.md`). Missing:
 - `SOURCE_IP` (`selection_fields=ip_src`), `allowed_cidrs` (an ACL on the
   VIP), SCTP and IPv6 health monitors, pagination of list requests.
 
-## Tokens of the WebAdmin session are rejected (`unauthorized_client`)
-
-The OVN UI plugin (ovirt-provider-ovn-ui) passes the WebAdmin SSO token
-(`api.ssoToken()`) as `X-Auth-Token`. Every request then fails with
-`Error during SSO authentication unauthorized_client`, in all three ovirt
-auth plugins.
-
-Cause: `sso.get_token_info()` calls `/sso/oauth/token-info` with the
-provider's client id and secret. The engine SSO
-(`OAuthTokenInfoServlet` -> `SsoService.getSsoSession(request, clientId,
-token, true)`) rejects the request when the token belongs to another client:
-the WebAdmin token belongs to `ovirt-engine-core`. Only tokens that the
-provider got itself (`POST /tokens`, password grant) pass. The profile list
-(`public-authz-search` scope) is not affected: it skips that check.
-
-The engine REST API accepts the WebAdmin token (scope `ovirt-app-api`,
-granted by `SsoPostLoginServlet`), because the engine validates it with its
-own client. So the provider can identify the user through the REST API when
-`token-info` answers `unauthorized_client`:
-
-- `GET {engine}/api` with `Authorization: Bearer <token>`: 200 means the
-  token is active (401 -> `Unauthorized`), `authenticated_user` gives the
-  user id.
-- `GET /api/users/{id}`: `user_name` (`<login>@<authz>`), `domain_entry_id`.
-- `AuthorizationByUserName`: map the authn profile of
-  `ovirt-admin-user-name` to the authz name with the profile list (as
-  `extract_authz_name()` does) and compare with `user_name`.
-- `AuthorizationByRole`: `/api/users/{id}/roles`, as now via `follow_link()`.
-- `AuthorizationByGroup`: `/api/users/{id}/groups`.
-
-Keep `token-info` as the first try: the engine (as an external network
-provider client) and other clients use tokens from `POST /tokens`.
-
 ## OVN metadata service (for ovirt-ovn-metadata-agent)
 
 `ovirt-ovn-metadata-agent` is a new host service. It serves EC2/OpenStack

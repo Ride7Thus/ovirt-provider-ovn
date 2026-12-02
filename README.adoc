@@ -286,6 +286,19 @@ ovirt-admin-group-attribute-value:: The name of the group allowed to access the
   external network API. +
   _default:_ `NetAdmin`
 
+The plugins validate a token with the engine SSO's token-info, as the client
+`ovirt-sso-client-id`. The SSO answers it only for tokens of that client, i.e.
+tokens the provider issued itself (`POST /v2.0/tokens`). For a token of another
+SSO client, such as the WebAdmin session token the OVN UI plugin sends, the SSO
+answers `unauthorized_client`; the plugins then identify the token's user
+through the engine REST API (`GET /api` and `/api/users/{id}`, its `roles` or
+`groups`) with the same token, so the user needs permission to read their own
+user there. AuthorizationByGroup checks the group's `name`, `namespace` or `id`
+there, so `ovirt-admin-group-attribute-name` has to be one of
+`AAA_AUTHZ_GROUP_NAME`, `AAA_AUTHZ_GROUP_NAMESPACE` or `AAA_AUTHZ_GROUP_ID` for
+such tokens. These requests are made for each validation that is not
+remembered (`auth-token-validation-cache-seconds`).
+
 ### Section [SECURITY GROUPS]
 Clients such as the Terraform openstack provider create and delete the rules of
 a security group with many parallel requests. The changes to the rules of one

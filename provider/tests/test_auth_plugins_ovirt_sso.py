@@ -132,3 +132,41 @@ class TestOvirtSso(object):
             client_secret=NOT_RELEVANT,
         )
         assert info == INFO
+
+    @pytest.mark.parametrize(
+        'error',
+        [
+            # the engine's SSO answers a token of another client so
+            {'error': 'unauthorized_client', 'error_description': 'x'},
+            # and so for requests with the REST API scope
+            {'error_code': 'unauthorized_client', 'error': 'x'},
+        ],
+    )
+    def test_get_token_info_of_another_client(self, requests_mock, error):
+        requests_mock.register_uri(
+            'POST', TOKEN_INFO_URL, status_code=400, text=json.dumps(error)
+        )
+        with pytest.raises(sso.UnauthorizedClient):
+            self._get_token_info()
+
+    def test_get_token_info_invalid_grant(self, requests_mock):
+        requests_mock.register_uri(
+            'POST',
+            TOKEN_INFO_URL,
+            status_code=400,
+            text=json.dumps({'error': 'invalid_grant'}),
+        )
+        with pytest.raises(sso.Unauthorized) as e:
+            self._get_token_info()
+        assert not isinstance(e.value, sso.UnauthorizedClient)
+
+    @staticmethod
+    def _get_token_info():
+        return sso.get_token_info(
+            token=TOKEN,
+            engine_url=ENGINE_URL,
+            ca_file=NOT_RELEVANT,
+            timeout=NOT_RELEVANT,
+            client_id=NOT_RELEVANT,
+            client_secret=NOT_RELEVANT,
+        )

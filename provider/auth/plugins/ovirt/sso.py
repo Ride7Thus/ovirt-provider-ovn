@@ -35,6 +35,15 @@ AUTH_HEADERS = {
 }
 PUBLIC_AUTHZ_SEARCH_SCOPE = 'ovirt-ext=token-info:public-authz-search'
 TOKEN_SCOPE = 'ovirt-app-api ovirt-ext=token-info:validate'
+ERR_UNAUTHORIZED_CLIENT = 'unauthorized_client'
+
+
+class UnauthorizedClient(Unauthorized):
+    """
+    The SSO refused token-info because the token belongs to another client,
+    e.g. a WebAdmin session token (client ovirt-engine-core). The token may
+    still be valid: the engine REST API accepts it.
+    """
 
 
 def _translate_request_exception(func):
@@ -193,7 +202,15 @@ def _check_for_error(response):
                     result.get('error_code', ''),
                     result.get('error_description', ''),
                 )
-                raise Unauthorized(
+                # The engine puts the error code into error_code for requests
+                # with the REST API scope, into error otherwise.
+                error_class = (
+                    UnauthorizedClient
+                    if ERR_UNAUTHORIZED_CLIENT
+                    in (result.get('error_code'), result['error'])
+                    else Unauthorized
+                )
+                raise error_class(
                     'Error during SSO authentication {} : {}'.format(
                         result['error'], details
                     )
