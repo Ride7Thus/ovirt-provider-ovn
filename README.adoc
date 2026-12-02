@@ -273,7 +273,10 @@ the user name. +
 ovirt-admin-role-id:: Users having this role, are allowed to access the
    external network API by the AuthorizationByRole plugin. +
   _default:_ `def00005-0000-0000-0000-def000000005`, maps to the role
-  "NetworkAdmin"
+  "NetworkAdmin". The plugin reads the user's roles from the engine's
+  `/api/users/{id}/roles`, which lists only roles assigned on the System
+  object, so the role has to be granted system-wide: a role assigned only on a
+  data center, cluster or network is not seen.
 
 ovirt-admin-group-attribute-name:: The AuthorizationByGroup plugin allows
   members of a given group access to the external network API. This option
@@ -292,8 +295,8 @@ tokens the provider issued itself (`POST /v2.0/tokens`). For a token of another
 SSO client, such as the WebAdmin session token the OVN UI plugin sends, the SSO
 answers `unauthorized_client`; the plugins then identify the token's user
 through the engine REST API (`GET /api` and `/api/users/{id}`, its `roles` or
-`groups`) with the same token, so the user needs permission to read their own
-user there. AuthorizationByGroup checks the group's `name`, `namespace` or `id`
+`groups`) with the same token; every engine user may read these for themselves.
+AuthorizationByGroup checks the group's `name`, `namespace` or `id`
 there, so `ovirt-admin-group-attribute-name` has to be one of
 `AAA_AUTHZ_GROUP_NAME`, `AAA_AUTHZ_GROUP_NAMESPACE` or `AAA_AUTHZ_GROUP_ID` for
 such tokens. These requests are made for each validation that is not
