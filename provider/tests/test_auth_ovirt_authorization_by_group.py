@@ -129,3 +129,19 @@ def test_validate_token_fail(mock_provider_config_get, mock_get_token_info):
         token=TOKEN,
         timeout=ANY,
     )
+
+
+@mock.patch(
+    'auth.plugins.ovirt.authorization_by_group.ovirt_provider_config.get',
+    side_effect=lambda section, key, default: default,
+)
+def test_defaults_are_the_netadmin_group(mock_get):
+    from auth.plugins.ovirt import authorization_by_group
+
+    assert authorization_by_group._admin_group_attribute_name() == (
+        'AAA_AUTHZ_GROUP_NAME;java.lang.String;'
+        '0eebe54f-b429-44f3-aa80-4704cbb16835'
+    )
+    assert authorization_by_group._admin_group_attribute_value() == (
+        'NetAdmin'
+    )
