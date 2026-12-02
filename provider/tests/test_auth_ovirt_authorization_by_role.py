@@ -17,6 +17,7 @@
 # Refer to the README and COPYING files for full details of the license
 from __future__ import absolute_import
 
+import pytest
 import unittest.mock as mock
 from unittest.mock import ANY
 
@@ -127,3 +128,78 @@ def test_validate_token_fail(
 ):
     authorizationByRole = AuthorizationByRole()
     assert not authorizationByRole.validate_token(TOKEN)
+
+
+PERMISSIONS_VALID = [
+    {'role': ROLE_0, 'group': {'id': 'eee00000'}},
+    {'role': ROLE_1, 'user': {'id': 'USER_ID'}, 'data_center': {'id': 'dc'}},
+]
+
+PERMISSIONS_INVALID = [{'role': ROLE_0, 'group': {'id': 'eee00000'}}]
+
+
+def _with_role_scope(scope):
+    def get(section, key, default=None):
+        if key == 'ovirt-admin-role-scope':
+            return scope
+        return default
+
+    return mock.patch('ovirt_provider_config.get', side_effect=get)
+
+
+@mock.patch(
+    'auth.plugins.ovirt.authorization_by_role.get_token_info',
+    return_value=INFO,
+    autospec=True,
+)
+@mock.patch(
+    'auth.plugins.ovirt.authorization_by_role.get_profiles',
+    return_value=PROFILES,
+    autospec=True,
+)
+@mock.patch(
+    'auth.plugins.ovirt.authorization_by_role.search_request',
+    return_value=USERS,
+    autospec=True,
+)
+class TestRoleScope(object):
+    @pytest.mark.parametrize(
+        'permissions,valid',
+        [(PERMISSIONS_VALID, True), (PERMISSIONS_INVALID, False)],
+    )
+    def test_any_scope_reads_permissions(
+        self,
+        mock_search,
+        mock_get_profiles,
+        mock_get_token_info,
+        permissions,
+        valid,
+    ):
+        with _with_role_scope('any'), mock.patch(
+            'auth.plugins.ovirt.authorization_by_role.follow_link',
+            return_value=permissions,
+            autospec=True,
+        ) as mock_follow_link:
+            assert AuthorizationByRole().validate_token(TOKEN) is valid
+        mock_follow_link.assert_called_once_with(
+            obj=USER,
+            rel='permissions',
+            ca_file=ANY,
+            engine_host=ANY,
+            token=TOKEN,
+            timeout=ANY,
+        )
+
+    @pytest.mark.parametrize('scope', ['system', 'everywhere'])
+    def test_system_and_unknown_scope_read_roles(
+        self, mock_search, mock_get_profiles, mock_get_token_info, scope
+    ):
+        # a role on a data center only shows up in the permissions
+        with _with_role_scope(scope), mock.patch(
+            'auth.plugins.ovirt.authorization_by_role.follow_link',
+            side_effect=lambda obj, rel, **kwargs: (
+                ROLES_INVALID if rel == 'roles' else PERMISSIONS_VALID
+            ),
+        ) as mock_follow_link:
+            assert not AuthorizationByRole().validate_token(TOKEN)
+        assert mock_follow_link.call_args.kwargs['rel'] == 'roles'

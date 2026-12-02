@@ -19,6 +19,7 @@
 from __future__ import absolute_import
 
 import binascii
+import logging
 
 import ovirt_provider_config
 
@@ -35,11 +36,16 @@ from .sso import get_principal_id
 from .api import search_request
 from .api import follow_link
 from .api import get_authenticated_user_id
+from .api import get_user_permissions
 from .api import get_user_roles
 
 from ovirt_provider_config import CONFIG_SECTION_OVIRT
 from ovirt_provider_config import KEY_OVIRT_ADMIN_ROLE_ID
 from ovirt_provider_config import DEFAULT_ENGINE_NETWORK_ADMIN_ROLE_ID
+from ovirt_provider_config import KEY_OVIRT_ADMIN_ROLE_SCOPE
+from ovirt_provider_config import DEFAULT_OVIRT_ADMIN_ROLE_SCOPE
+from ovirt_provider_config import OVIRT_ADMIN_ROLE_SCOPE_ANY
+from ovirt_provider_config import OVIRT_ADMIN_ROLE_SCOPE_SYSTEM
 
 STRING_ENCODING = 'ascii'
 
@@ -90,24 +96,24 @@ class AuthorizationByRole(OVirtPlugin):
 
         for user in users:
             if user['domain_entry_id'] == principal_id:
-                roles = follow_link(
+                any_scope = _any_scope()
+                assigned = follow_link(
                     obj=user,
-                    rel='roles',
+                    rel='permissions' if any_scope else 'roles',
                     engine_host=AuthorizationByRole._engine_host(),
                     ca_file=AuthorizationByRole._engine_ca_file(),
                     timeout=AuthorizationByRole._timeout(),
                     token=token,
                 )
-                for role in roles:
-                    if role['id'] == role_id:
-                        return True
+                if role_id in _role_ids(assigned, any_scope):
+                    return True
         return False
 
     @staticmethod
     def _has_role_by_api(token, role_id):
         """
         For a token of another SSO client: the engine REST API tells the
-        token's user, so its roles are read directly.
+        token's user, so its roles (or permissions) are read directly.
         """
         cls = AuthorizationByRole
         user_id = get_authenticated_user_id(
@@ -116,14 +122,46 @@ class AuthorizationByRole(OVirtPlugin):
             ca_file=cls._engine_ca_file(),
             timeout=cls._timeout(),
         )
-        roles = get_user_roles(
+        any_scope = _any_scope()
+        assigned = (get_user_permissions if any_scope else get_user_roles)(
             user_id,
             engine_url=cls._engine_url(),
             token=token,
             ca_file=cls._engine_ca_file(),
             timeout=cls._timeout(),
         )
-        return any(role.get('id') == role_id for role in roles)
+        return role_id in _role_ids(assigned, any_scope)
+
+
+def _role_ids(assigned, any_scope):
+    """
+    The role ids of the user's roles (the roles assigned on the System
+    object), or with any_scope, of the user's permissions (roles assigned on
+    any object, to the user or to a group of the user).
+    """
+    if any_scope:
+        return {
+            (permission.get('role') or {}).get('id') for permission in assigned
+        }
+    return {role.get('id') for role in assigned}
+
+
+def _any_scope():
+    scope = ovirt_provider_config.get(
+        CONFIG_SECTION_OVIRT,
+        KEY_OVIRT_ADMIN_ROLE_SCOPE,
+        DEFAULT_OVIRT_ADMIN_ROLE_SCOPE,
+    )
+    if scope == OVIRT_ADMIN_ROLE_SCOPE_ANY:
+        return True
+    if scope != OVIRT_ADMIN_ROLE_SCOPE_SYSTEM:
+        logging.warning(
+            'Unknown %s "%s", using "%s"',
+            KEY_OVIRT_ADMIN_ROLE_SCOPE,
+            scope,
+            OVIRT_ADMIN_ROLE_SCOPE_SYSTEM,
+        )
+    return False
 
 
 def _encode(string):

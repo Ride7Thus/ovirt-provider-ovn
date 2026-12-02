@@ -139,6 +139,31 @@ class TestRole(object):
         with _with_config(**{'ovirt-admin-role-id': role}):
             assert AuthorizationByRole().validate_token(TOKEN) is valid
 
+    @pytest.mark.parametrize(
+        'scope,valid', [('any', True), ('system', False), (None, False)]
+    )
+    def test_role_on_data_center(self, engine, scope, valid):
+        # The engine lists in roles only the roles assigned on the System
+        # object; a role on a data center shows up in the permissions only.
+        engine.get(USER_URL + '/roles', text=json.dumps({'role': []}))
+        engine.get(
+            USER_URL + '/permissions',
+            text=json.dumps(
+                {
+                    'permission': [
+                        {
+                            'role': {'id': NETADMIN_ROLE},
+                            'user': {'id': USER_ID},
+                            'data_center': {'id': 'dc-id'},
+                        }
+                    ]
+                }
+            ),
+        )
+        settings = {'ovirt-admin-role-scope': scope} if scope else {}
+        with _with_config(**settings):
+            assert AuthorizationByRole().validate_token(TOKEN) is valid
+
 
 class TestGroup(object):
     @pytest.mark.parametrize(
