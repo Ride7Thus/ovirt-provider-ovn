@@ -74,6 +74,19 @@ def get_user_roles(user_id, engine_url, token, ca_file, timeout):
     )
 
 
+def get_user_permissions(user_id, engine_url, token, ca_file, timeout):
+    return _as_list(
+        _http_get(
+            '{}/users/{}/permissions'.format(
+                _get_api_url(engine_url), user_id
+            ),
+            token,
+            ca_file,
+            timeout,
+        )
+    )
+
+
 def get_user_groups(user_id, engine_url, token, ca_file, timeout):
     return _as_list(
         _http_get(

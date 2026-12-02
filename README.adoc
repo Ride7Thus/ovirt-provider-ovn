@@ -273,10 +273,20 @@ the user name. +
 ovirt-admin-role-id:: Users having this role, are allowed to access the
    external network API by the AuthorizationByRole plugin. +
   _default:_ `def00005-0000-0000-0000-def000000005`, maps to the role
-  "NetworkAdmin". The plugin reads the user's roles from the engine's
-  `/api/users/{id}/roles`, which lists only roles assigned on the System
-  object, so the role has to be granted system-wide: a role assigned only on a
-  data center, cluster or network is not seen.
+  "NetworkAdmin". Where the role has to be assigned is set by
+  `ovirt-admin-role-scope`.
+
+ovirt-admin-role-scope:: Where the role of `ovirt-admin-role-id` has to be
+  assigned for the AuthorizationByRole plugin. +
+  `system`: on the System object only. The plugin reads the user's roles from
+  the engine's `/api/users/{id}/roles`, which lists only these; a role assigned
+  only on a data center, cluster or network is not seen. +
+  `any`: on any object, to the user or to a group of the user. The plugin reads
+  the user's permissions (`/api/users/{id}/permissions`) instead, so e.g. a
+  NetworkAdmin of a single data center is allowed. The provider does not limit
+  the access to that object: such a user gets the whole external network API. +
+  An unknown value is logged and treated as `system`. +
+  _default:_ `system`
 
 ovirt-admin-group-attribute-name:: The AuthorizationByGroup plugin allows
   members of a given group access to the external network API. This option
