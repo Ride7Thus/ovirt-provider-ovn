@@ -86,6 +86,9 @@ class RouterMapper(Mapper):
                 routes=routes,
                 enable_snat=enable_snat,
                 description=description,
+                remove_gateway=RouterMapper._removes_external_gateway(
+                    rest_data
+                ),
             )
         else:
             return func(
@@ -99,6 +102,18 @@ class RouterMapper(Mapper):
                 enable_snat=enable_snat,
                 description=description,
             )
+
+    @staticmethod
+    def _removes_external_gateway(rest_data):
+        """
+        As in neutron, an update with external_gateway_info {} or null
+        removes the gateway (openstack router unset --external-gateway);
+        an update without the key leaves it alone.
+        """
+        return (
+            RouterMapper.REST_ROUTER_EXTERNAL_GATEWAY_INFO in rest_data
+            and not rest_data[RouterMapper.REST_ROUTER_EXTERNAL_GATEWAY_INFO]
+        )
 
     @staticmethod
     def _get_enable_snat_from_rest(rest_data):

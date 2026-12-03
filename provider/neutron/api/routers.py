@@ -91,25 +91,24 @@ class RoutersApi(NeutronApiBase):
             gateway_ip, gateway_subnet_id, network_id
         )
         validate.no_default_gateway_in_routes(network_id is not None, routes)
-        self._reserve_network_ip(network_id, gateway_ip)
 
-        router = self.ovn_north.add_lr(name, enabled)
-        router_id = str(router.uuid)
+        external_ids = self._snat_flag_external_ids(enable_snat)
         if description:
-            self.ovn_north.db_set(
-                ovnconst.TABLE_LR,
-                router_id,
-                (
-                    ovnconst.ROW_LR_EXTERNAL_IDS,
-                    {RouterMapper.OVN_DESCRIPTION: description},
-                ),
-            )
-
-        self._add_external_gateway_to_router(
-            gateway_ip, gateway_subnet_id, network_id, router_id
+            external_ids[RouterMapper.OVN_DESCRIPTION] = description
+        router = self.ovn_north.add_lr(
+            name, enabled, external_ids=external_ids
         )
-        self._add_routes_to_router(router_id, routes)
-        self._set_router_snat_flag(router_id, enable_snat)
+        router_id = str(router.uuid)
+        try:
+            with self.tx_manager.transaction() as tx:
+                self._reserve_network_ip(network_id, gateway_ip, tx)
+                self._add_external_gateway_to_router(
+                    gateway_ip, gateway_subnet_id, network_id, router_id, tx
+                )
+                self._add_routes_to_router(router_id, routes, tx)
+        except Exception:
+            self.ovn_north.remove_router(router_id)
+            raise
         self._sync_router_snat(router_id)
         router = self.ovn_north.get_lr(lr_id=router_id)
         return Router(
@@ -119,14 +118,13 @@ class RoutersApi(NeutronApiBase):
             gw_ip=gateway_ip,
         )
 
-    def _add_routes_to_router(self, router_id, routes):
-        if not routes:
-            return
-        for route in routes:
+    def _add_routes_to_router(self, router_id, routes, transaction):
+        for route in routes or []:
             self.ovn_north.add_route(
                 lrp_id=router_id,
                 prefix=route[RouterMapper.REST_ROUTER_DESTINATION],
                 nexthop=route[RouterMapper.REST_ROUTER_NEXTHOP],
+                transaction=transaction,
             )
 
     @RouterMapper.validate_add
@@ -167,6 +165,7 @@ class RoutersApi(NeutronApiBase):
         routes=None,
         enable_snat=None,
         description=None,
+        remove_gateway=False,
     ):
         lr = self.ovn_north.get_lr(lr_id=router_id)
         gateway_subnet, gateway_ip = self._resolve_external_gateway(
@@ -179,6 +178,48 @@ class RoutersApi(NeutronApiBase):
                 gateway_ip, gateway_subnet, network_id
             )
 
+        with self.tx_manager.transaction() as tx:
+            self._update_router(
+                lr,
+                router_id,
+                name,
+                enabled,
+                network_id,
+                gateway_subnet,
+                gateway_ip,
+                routes,
+                enable_snat,
+                description,
+                tx,
+            )
+            existing_gw_lsp_id = lr.external_ids.get(
+                RouterMapper.OVN_ROUTER_GATEWAY_PORT
+            )
+            if remove_gateway and existing_gw_lsp_id:
+                self._delete_router_interface_by_port(
+                    router_id, existing_gw_lsp_id, tx
+                )
+        self._sync_router_snat(router_id)
+        return self.get_router(router_id)
+
+    def _update_router(
+        self,
+        lr,
+        router_id,
+        name,
+        enabled,
+        network_id,
+        gateway_subnet,
+        gateway_ip,
+        routes,
+        enable_snat,
+        description,
+        tx,
+    ):
+        """
+        The writes of update_router, all in its transaction: routes, the
+        replaced gateway, the router's columns and the new gateway.
+        """
         has_gateway = bool(
             network_id
             or lr.external_ids.get(RouterMapper.OVN_ROUTER_GATEWAY_PORT)
@@ -201,10 +242,15 @@ class RoutersApi(NeutronApiBase):
             )
 
             for destination in removed_routes:
-                self.ovn_north.remove_static_route(lr, destination)
+                self.ovn_north.remove_static_route(
+                    lr, destination, transaction=tx
+                )
             for destination in added_routes:
                 self.ovn_north.add_route(
-                    router_id, destination, added_routes[destination]
+                    router_id,
+                    destination,
+                    added_routes[destination],
+                    transaction=tx,
                 )
 
         existing_gw_lsp_id = lr.external_ids.get(
@@ -223,7 +269,7 @@ class RoutersApi(NeutronApiBase):
                 router_id, existing_gw_lsp_id, network_id
             )
             self._delete_router_interface_by_port(
-                router_id, existing_gw_lsp_id, sync_snat=False
+                router_id, existing_gw_lsp_id, tx
             )
         should_external_gw_be_added = (
             is_updated_gw_different_than_existing
@@ -232,25 +278,27 @@ class RoutersApi(NeutronApiBase):
         # Re-sending the current gateway must not reserve its address again:
         # removing the gateway releases it once only.
         if should_external_gw_be_added:
-            self._reserve_network_ip(network_id, gateway_ip)
+            self._reserve_network_ip(network_id, gateway_ip, tx)
 
-        self.ovn_north.create_ovn_update_command(
-            ovnconst.TABLE_LR, router_id
-        ).add(ovnconst.ROW_LR_NAME, name, name).add(
-            ovnconst.ROW_LR_ENABLED, enabled
-        ).add(
-            ovnconst.ROW_LR_EXTERNAL_IDS,
-            {RouterMapper.OVN_DESCRIPTION: description},
-            description is not None,
-        ).execute()
+        tx.add(
+            self.ovn_north.create_ovn_update_command(
+                ovnconst.TABLE_LR, router_id
+            )
+            .add(ovnconst.ROW_LR_NAME, name, name)
+            .add(ovnconst.ROW_LR_ENABLED, enabled)
+            .add(
+                ovnconst.ROW_LR_EXTERNAL_IDS,
+                {RouterMapper.OVN_DESCRIPTION: description},
+                description is not None,
+            )
+            .build_command()
+        )
 
         if should_external_gw_be_added:
             self._add_external_gateway_to_router(
-                gateway_ip, gateway_subnet, network_id, router_id
+                gateway_ip, gateway_subnet, network_id, router_id, tx
             )
-        self._set_router_snat_flag(router_id, enable_snat)
-        self._sync_router_snat(router_id)
-        return self.get_router(router_id)
+        self._set_router_snat_flag(router_id, enable_snat, tx)
 
     def delete_router(self, router_id):
         lr = self.ovn_north.get_lr(lr_id=router_id)
@@ -275,13 +323,12 @@ class RoutersApi(NeutronApiBase):
                 f'Router {router_id} still has interfaces attached, '
                 'remove them first'
             )
-        if existing_gw_lsp_id:
-            self._delete_router_interface_by_port(
-                router_id, existing_gw_lsp_id, sync_snat=False
-            )
-
-        validate.router_has_no_ports(self.ovn_north.get_lr(lr_id=router_id))
-        self.ovn_north.remove_router(router_id)
+        with self.tx_manager.transaction() as tx:
+            if existing_gw_lsp_id:
+                self._delete_router_interface_by_port(
+                    router_id, existing_gw_lsp_id, tx
+                )
+            self.ovn_north.remove_router(router_id, transaction=tx)
 
     def _validate_router_exists(self, router_id):
         try:

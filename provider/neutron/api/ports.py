@@ -78,9 +78,11 @@ class PortsApi(NeutronApiBase):
         """
         The Logical_Router_Port a router LSP points to, or None.
 
-        A router interface is added in several transactions: the LSP points
-        to its LRP before the LRP exists. A port read in between is reported
-        without the router's address instead of failing the request.
+        An LSP can point to an LRP that does not exist: versions before
+        1.3.1 added a router interface in several transactions, so a request
+        that failed in between left such a port behind, and another client
+        can change the NB. Such a port is reported without the router's
+        address instead of failing every request that lists ports.
         """
         lrp_name = lsp.options.get(ovnconst.LSP_OPTION_ROUTER_PORT)
         if not lrp_name:
@@ -367,10 +369,17 @@ class PortsApi(NeutronApiBase):
         port,
         router_port_name,
         router_id,
+        transaction,
         name=None,
         is_enabled=True,
         is_external_gateway=False,
+        existing_port=False,
     ):
+        """
+        Turn a switch port into the switch side of a router port. A port
+        created in the same transaction has no DHCP options to clear, and
+        python-ovs can not clear a column of a row it has not read yet.
+        """
         self._update_port_values(
             port=port,
             name=name,
@@ -381,21 +390,28 @@ class PortsApi(NeutronApiBase):
                 if is_external_gateway
                 else PortMapper.DEVICE_OWNER_ROUTER
             ),
+            transaction=transaction,
+        )
+        transaction.add(
+            self.ovn_north.create_ovn_update_command(ovnconst.TABLE_LSP, port)
+            .add(ovnconst.ROW_LSP_TYPE, ovnconst.LSP_TYPE_ROUTER)
+            .add(
+                ovnconst.ROW_LSP_OPTIONS,
+                {ovnconst.LSP_OPTION_ROUTER_PORT: router_port_name},
+            )
+            .add(
+                ovnconst.ROW_LSP_ADDRESSES, [ovnconst.LSP_ADDRESS_TYPE_ROUTER]
+            )
+            .build_command()
         )
 
-        self.ovn_north.create_ovn_update_command(ovnconst.TABLE_LSP, port).add(
-            ovnconst.ROW_LSP_TYPE,
-            ovnconst.LSP_TYPE_ROUTER,
-        ).add(
-            ovnconst.ROW_LSP_OPTIONS,
-            {ovnconst.LSP_OPTION_ROUTER_PORT: router_port_name},
-        ).add(
-            ovnconst.ROW_LSP_ADDRESSES, [ovnconst.LSP_ADDRESS_TYPE_ROUTER]
-        ).execute()
-
-        self.ovn_north.clear_row_column(
-            ovnconst.TABLE_LSP, port, ovnconst.ROW_LSP_DHCPV4_OPTIONS
-        )
+        if existing_port:
+            self.ovn_north.clear_row_column(
+                ovnconst.TABLE_LSP,
+                port,
+                ovnconst.ROW_LSP_DHCPV4_OPTIONS,
+                transaction=transaction,
+            )
 
     def _get_validated_port_network_id(self, port, network_id):
         """

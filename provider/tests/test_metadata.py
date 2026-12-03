@@ -495,7 +495,9 @@ class TestPortsApi(object):
         api = make_api(network(), None)
         api.ovn_north.get_lsp.return_value = meta_port('10.0.0.2')
         with pytest.raises(ElementNotFoundError):
-            api._update_routing_lsp_by_port(META_NAME, 'router-id')
+            api._update_routing_lsp_by_port(
+                META_NAME, 'router-id', mock.Mock()
+            )
 
     def test_add_subnet_syncs_before_the_ports_get_addresses(self):
         port = vm_port('vm1', '10.0.0.2')

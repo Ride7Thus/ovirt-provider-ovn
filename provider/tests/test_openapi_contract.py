@@ -604,6 +604,16 @@ FULL_REQUESTS = [
         },
     ),
     (
+        'RouterUpdate',
+        RouterMapper.validate_update_rest_input,
+        {'external_gateway_info': {}},
+    ),
+    (
+        'RouterUpdate',
+        RouterMapper.validate_update_rest_input,
+        {'external_gateway_info': None},
+    ),
+    (
         'SecurityGroupCreate',
         SecurityGroupMapper.validate_add_rest_input,
         {'name': 'web', 'description': 'd'},

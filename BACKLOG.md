@@ -22,29 +22,6 @@ To fix:
 - Check that the provider code still works with 3.x, not only the tests.
 - Remove the `ovsdbapp<3` pin from `tox.ini`.
 
-## A router interface is added in several transactions
-
-`add_router_interface()` (`provider/neutron/api/router_interfaces.py`)
-does not use the request transaction. It commits one step at a time:
-
-1. the switch port, created, or an existing one taken;
-2. the switch port pointed to the router (`options:router-port`);
-3. the subnet's gateway router;
-4. the `Logical_Router_Port`;
-5. SNAT and the load balancers.
-
-As a result:
-
-- A request that fails after step 1 leaves part of the interface behind,
-  the problem the request transaction fixed for ports.
-- Other requests see the switch port without its router port. Reading
-  ports tolerates that (`_get_router_port_of()` in `ports.py`; found by
-  `test_terraform.py`, which listed ports while another network's interface
-  was being added). Other readers of router ports may not.
-
-To fix: build all the steps in the request transaction. The switch port's
-name is generated before the commit, so the LRP name is known in advance.
-
 ## Network load balancer (Octavia v2 API): what is left
 
 The Octavia v2 API is served on `[PROVIDER] octavia-port` (design and

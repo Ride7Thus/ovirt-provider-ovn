@@ -40,17 +40,22 @@ class RouterGatewaysApi(NeutronApiBase):
     """Router external gateways, their gateway chassis and SNAT."""
 
     def _add_external_gateway_to_router(
-        self, gateway_ip, gateway_subnet_id, network_id, router_id
+        self, gateway_ip, gateway_subnet_id, network_id, router_id, transaction
     ):
         if network_id:
             self._add_external_gateway_interface(
-                router_id, network_id, gateway_subnet_id, gateway_ip
+                router_id,
+                network_id,
+                gateway_subnet_id,
+                gateway_ip,
+                transaction,
             )
             subnet = self.ovn_north.get_dhcp(dhcp_id=gateway_subnet_id)
             self.ovn_north.add_route(
                 lrp_id=router_id,
                 prefix=ip_utils.get_default_route(subnet),
                 nexthop=ip_utils.get_subnet_gateway(subnet),
+                transaction=transaction,
             )
 
     def _resolve_external_gateway(
@@ -108,6 +113,9 @@ class RouterGatewaysApi(NeutronApiBase):
             self._validate_create_routing_lsp_by_subnet(
                 network_id, gateway_subnet_id, is_external_gateway=True
             )
+            validate.ip_in_subnet(
+                gateway_ip, self.ovn_north.get_dhcp(dhcp_id=gateway_subnet_id)
+            )
             validate.ip_available_in_network(
                 self.ovn_north.get_ls(ls_id=network_id), gateway_ip
             )
@@ -140,51 +148,20 @@ class RouterGatewaysApi(NeutronApiBase):
             or new_gateway_ip != existing_ip
         )
 
-    def _reserve_network_ip(self, network_id, gateway_ip):
+    def _reserve_network_ip(self, network_id, gateway_ip, transaction):
         if not network_id:
             return
-        exclude_values = self.ovn_north.get_ls(
-            ls_id=network_id
-        ).other_config.get(ovnconst.LS_OPTION_EXCLUDE_IPS, {})
-        new_values = (
-            (exclude_values + ' ') if exclude_values else str()
-        ) + gateway_ip
-
-        self.ovn_north.db_set(
-            ovnconst.TABLE_LS,
-            network_id,
-            (
-                ovnconst.ROW_LS_OTHER_CONFIG,
-                {ovnconst.LS_OPTION_EXCLUDE_IPS: new_values},
-            ),
+        self.ovn_north.update_exclude_ips(
+            network_id, reserve=[gateway_ip], transaction=transaction
         )
 
-    def _release_network_ip(self, network_id, ip):
-        exclude_values = self.ovn_north.get_ls(
-            ls_id=network_id
-        ).other_config.get(ovnconst.LS_OPTION_EXCLUDE_IPS, '')
-        values = exclude_values.split()
-        values.remove(ip)
-
-        if values:
-            self.ovn_north.db_set(
-                ovnconst.TABLE_LS,
-                network_id,
-                (
-                    ovnconst.ROW_LS_OTHER_CONFIG,
-                    {ovnconst.LS_OPTION_EXCLUDE_IPS: ' '.join(values)},
-                ),
-            )
-        else:
-            self.ovn_north.remove_key_from_column(
-                ovnconst.TABLE_LS,
-                network_id,
-                ovnconst.ROW_LS_OTHER_CONFIG,
-                ovnconst.LS_OPTION_EXCLUDE_IPS,
-            )
+    def _release_network_ip(self, network_id, ip, transaction):
+        self.ovn_north.update_exclude_ips(
+            network_id, release=[ip], transaction=transaction
+        )
 
     def _add_external_gateway_interface(
-        self, router_id, network_id, gateway_subnet_id, gateway_ip
+        self, router_id, network_id, gateway_subnet_id, gateway_ip, tx
     ):
         port_ip = '{ip}/{netmask}'.format(
             ip=gateway_ip,
@@ -196,41 +173,62 @@ class RouterGatewaysApi(NeutronApiBase):
         lsp_id = self._create_port(
             ovnconst.ROUTER_SWITCH_PORT_NAME,
             network_id,
+            transaction=tx,
         )
         lrp_name = self._create_router_port_name(lsp_id)
         mac = ip_utils.random_unique_mac(
             self.ovn_north.list_lsp(), self.ovn_north.list_lrp()
         )
-        self.ovn_north.add_lrp(router_id, lrp_name, mac=mac, lrp_ip=port_ip)
-        self._ensure_gateway_chassis(lrp_name)
+        self.ovn_north.add_lrp(
+            router_id, lrp_name, mac=mac, lrp_ip=port_ip, transaction=tx
+        )
+        self._bind_new_gateway_port(lrp_name, tx)
         self._connect_port_to_router(
             lsp_id,
             lrp_name,
             router_id,
+            tx,
             name=ovnconst.ROUTER_SWITCH_PORT_NAME,
             is_enabled=True,
             is_external_gateway=True,
         )
+        self.ovn_north.db_set(
+            ovnconst.TABLE_LR,
+            router_id,
+            (
+                ovnconst.ROW_LR_EXTERNAL_IDS,
+                {RouterMapper.OVN_ROUTER_GATEWAY_PORT: str(lsp_id)},
+            ),
+            transaction=tx,
+        )
 
-        self.ovn_north.create_ovn_update_command(
-            ovnconst.TABLE_LR, router_id
-        ).add(
-            ovnconst.ROW_LR_EXTERNAL_IDS,
-            {
-                RouterMapper.OVN_ROUTER_GATEWAY_PORT: str(lsp_id),
-            },
-        ).execute()
-
-    def _remove_lr_gw_port(self, lr, ls_id, lrp_ip):
+    def _remove_lr_gw_port(self, lr, ls_id, lrp_ip, transaction):
         self.ovn_north.remove_key_from_column(
             ovnconst.TABLE_LR,
             str(lr.uuid),
             ovnconst.ROW_LR_EXTERNAL_IDS,
             RouterMapper.OVN_ROUTER_GATEWAY_PORT,
+            transaction=transaction,
         )
-        self.ovn_north.remove_static_route(lr, ovnconst.DEFAULT_ROUTE4)
-        self.ovn_north.remove_static_route(lr, ovnconst.DEFAULT_ROUTE6)
-        self._release_network_ip(ls_id, lrp_ip)
+        self.ovn_north.remove_static_route(
+            lr, ovnconst.DEFAULT_ROUTE4, transaction=transaction
+        )
+        self.ovn_north.remove_static_route(
+            lr, ovnconst.DEFAULT_ROUTE6, transaction=transaction
+        )
+        self._release_network_ip(ls_id, lrp_ip, transaction)
+
+    def _bind_new_gateway_port(self, lrp_name, transaction):
+        """
+        Bind a gateway port created in this transaction to the configured
+        gateway chassis. It is not in the IDL cache yet, so unlike
+        _ensure_gateway_chassis() this does not look it up.
+        """
+        chassis = gateway_chassis()
+        if chassis:
+            self.ovn_north.set_lrp_gateway_chassis(
+                lrp_name, chassis, transaction=transaction
+            )
 
     def _ensure_gateway_chassis(self, lrp_name):
         """
@@ -246,7 +244,15 @@ class RouterGatewaysApi(NeutronApiBase):
         self.ovn_north.set_lrp_gateway_chassis(lrp_name, chassis)
         return True
 
-    def _set_router_snat_flag(self, router_id, enable_snat):
+    @staticmethod
+    def _snat_flag_external_ids(enable_snat):
+        if enable_snat is None:
+            return {}
+        return {
+            RouterMapper.OVN_ROUTER_ENABLE_SNAT: str(bool(enable_snat)).lower()
+        }
+
+    def _set_router_snat_flag(self, router_id, enable_snat, transaction):
         if enable_snat is None:
             return
         self.ovn_north.db_set(
@@ -254,12 +260,9 @@ class RouterGatewaysApi(NeutronApiBase):
             router_id,
             (
                 ovnconst.ROW_LR_EXTERNAL_IDS,
-                {
-                    RouterMapper.OVN_ROUTER_ENABLE_SNAT: str(
-                        bool(enable_snat)
-                    ).lower()
-                },
+                self._snat_flag_external_ids(enable_snat),
             ),
+            transaction=transaction,
         )
 
     def _get_router_snat_rules(self, lr):

@@ -514,6 +514,37 @@ class TestRouters(object):
         assert (shown['name'], shown['admin_state_up']) == ('renamed', False)
         assert shown['description'] == 'gw'
 
+    def test_unset_external_gateway(self, external_subnet, cleanup):
+        router = osc('router create ' + unique('router'))
+        rid = router['id']
+        cleanup('router delete ' + rid)
+        gateway = 'router set --external-gateway {} {}'.format(
+            external_subnet['network_id'], rid
+        )
+        osc(gateway, output=False)
+        osc('router unset --external-gateway ' + rid, output=False)
+        assert not osc('router show ' + rid).get('external_gateway_info')
+        osc(gateway, output=False)
+        assert osc('router show ' + rid)['external_gateway_info']
+
+    def test_gateway_address_outside_the_subnet_is_refused(
+        self, external_subnet, cleanup
+    ):
+        router = osc('router create ' + unique('router'))
+        cleanup('router delete ' + router['id'])
+        error = osc_fails(
+            'router set --external-gateway {} '
+            '--fixed-ip subnet={},ip-address=10.99.0.5 {}'.format(
+                external_subnet['network_id'],
+                external_subnet['id'],
+                router['id'],
+            )
+        )
+        assert 'not a valid IP address for subnet' in error
+        assert not osc('router show ' + router['id']).get(
+            'external_gateway_info'
+        )
+
     def test_interface_by_port(self, network, subnet, cleanup):
         router = osc('router create ' + unique('router'))
         cleanup('router delete ' + router['id'])

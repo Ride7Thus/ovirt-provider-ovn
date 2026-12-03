@@ -47,6 +47,10 @@ class TestRoutersApi(OvnNorthData):
         )
 
     @mock.patch(
+        'ovsdbapp.backend.ovs_idl.transaction.Transaction.commit',
+        lambda x: None,
+    )
+    @mock.patch(
         'ovsdbapp.schema.ovn_northbound.commands.LrDelCommand', autospec=False
     )
     @mock.patch(

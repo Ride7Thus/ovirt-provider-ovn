@@ -36,6 +36,7 @@ from neutron.mappers.security_groups import SecurityGroupRuleMapper
 from neutron.mappers.subnets import SubnetMapper
 
 from ovndb.db_set_command import DbSetCommand
+from ovndb.exclude_ips_command import ExcludeIpsCommand
 from ovndb.ovn_security_groups import OvnSecurityGroupApi
 from ovndb.ovn_security_groups import SecurityGroupException
 from ovndb.ovn_security_groups import only_rules_with_allowed_actions
@@ -61,6 +62,15 @@ def optionally_use_transactions(f):
             return ovn_connection.execute(command)
 
     return inner
+
+
+def run_commands(commands, transaction=None):
+    """Add the commands to the transaction, or execute each of them."""
+    for command in commands:
+        if transaction:
+            transaction.add(command)
+        else:
+            ovn_connection.execute(command)
 
 
 def lsp_id_from_lrp_name(lrp_name):
@@ -95,24 +105,45 @@ class OvnNorth(object):
             external_ids={PortMapper.OVN_NIC_NAME: name},
         )
 
-    def add_lr(self, name, enabled):
+    def add_lr(self, name, enabled, external_ids=None):
         return ovn_connection.execute(
-            self.idl.lr_add(router=name, may_exist=False, enabled=enabled)
-        )
-
-    def add_lrp(self, lr_id, lrp_name, mac, lrp_ip, ipv6_ra_configs=None):
-        ovn_connection.execute(
-            self.idl.lrp_add(
-                router=lr_id,
-                port=lrp_name,
-                mac=mac,
-                networks=[lrp_ip],
-                ipv6_ra_configs=ipv6_ra_configs or {},
+            self.idl.lr_add(
+                router=name,
+                may_exist=False,
+                enabled=enabled,
+                external_ids=external_ids or {},
             )
         )
 
-    def add_route(self, lrp_id, prefix, nexthop):
-        ovn_connection.execute(self.idl.lr_route_add(lrp_id, prefix, nexthop))
+    @optionally_use_transactions
+    def add_lrp(
+        self,
+        lr_id,
+        lrp_name,
+        mac,
+        lrp_ip,
+        ipv6_ra_configs=None,
+        transaction=None,
+    ):
+        return self.idl.lrp_add(
+            router=lr_id,
+            port=lrp_name,
+            mac=mac,
+            networks=[lrp_ip],
+            ipv6_ra_configs=ipv6_ra_configs or {},
+        )
+
+    @optionally_use_transactions
+    def add_route(self, lrp_id, prefix, nexthop, transaction=None):
+        return self.idl.lr_route_add(lrp_id, prefix, nexthop)
+
+    @optionally_use_transactions
+    def update_exclude_ips(
+        self, ls_id, reserve=(), release=(), transaction=None
+    ):
+        return ExcludeIpsCommand(
+            self.idl, ls_id, reserve=reserve, release=release
+        )
 
     def add_dhcp_options(self, cidr, external_ids):
         return ovn_connection.execute(
@@ -242,17 +273,20 @@ class OvnNorth(object):
     def remove_ls(self, ls_id):
         return self.idl.ls_del(ls_id)
 
-    def remove_static_route(self, lr, ip_prefix):
-        for route in lr.static_routes:
-            if route.ip_prefix == ip_prefix:
-                ovn_connection.execute(
-                    self.idl.db_remove(
-                        ovnconst.TABLE_LR,
-                        str(lr.uuid),
-                        ovnconst.ROW_LR_STATIC_ROUTES,
-                        route,
-                    )
+    def remove_static_route(self, lr, ip_prefix, transaction=None):
+        run_commands(
+            [
+                self.idl.db_remove(
+                    ovnconst.TABLE_LR,
+                    str(lr.uuid),
+                    ovnconst.ROW_LR_STATIC_ROUTES,
+                    route,
                 )
+                for route in lr.static_routes
+                if route.ip_prefix == ip_prefix
+            ],
+            transaction,
+        )
 
     @optionally_use_transactions
     def remove_dhcp_options(self, id, transacion=None):
@@ -262,25 +296,30 @@ class OvnNorth(object):
     def remove_lsp(self, lsp_id, transaction=None):
         return self.idl.lsp_del(lsp_id)
 
-    def remove_router(self, router_id):
-        ovn_connection.execute(self.idl.lr_del(router_id))
+    @optionally_use_transactions
+    def remove_router(self, router_id, transaction=None):
+        return self.idl.lr_del(router_id)
 
-    def remove_lrp(self, lrp_id):
-        ovn_connection.execute(self.idl.lrp_del(str(lrp_id)))
+    @optionally_use_transactions
+    def remove_lrp(self, lrp_id, transaction=None):
+        return self.idl.lrp_del(str(lrp_id))
 
-    def db_set(self, table, id, values):
-        ovn_connection.execute(self.idl.db_set(table, id, values))
+    @optionally_use_transactions
+    def db_set(self, table, id, values, transaction=None):
+        return self.idl.db_set(table, id, values)
 
     def _is_port_ovirt_controlled(self, port_row):
         return PortMapper.OVN_NIC_NAME in port_row.external_ids
 
-    def clear_row_column(self, table, row_id, column):
-        ovn_connection.execute(self.idl.db_clear(table, row_id, column))
+    @optionally_use_transactions
+    def clear_row_column(self, table, row_id, column, transaction=None):
+        return self.idl.db_clear(table, row_id, column)
 
-    def remove_key_from_column(self, table, row_id, column_name, key):
-        ovn_connection.execute(
-            self.idl.db_remove(table, row_id, column_name, key)
-        )
+    @optionally_use_transactions
+    def remove_key_from_column(
+        self, table, row_id, column_name, key, transaction=None
+    ):
+        return self.idl.db_remove(table, row_id, column_name, key)
 
     def set_dhcp_options_options_column(self, subnet_uuid, options):
         ovn_connection.execute(
@@ -644,17 +683,20 @@ class OvnNorth(object):
             getattr(lrp, 'ha_chassis_group', None)
         )
 
-    def set_lrp_gateway_chassis(self, lrp_name, chassis_names):
+    def set_lrp_gateway_chassis(
+        self, lrp_name, chassis_names, transaction=None
+    ):
         """
         Bind the router port to the given chassis, the first one having the
         highest priority. This turns it into a distributed gateway port,
         which OVN requires for NAT.
         """
-        priority = len(chassis_names)
-        for chassis in chassis_names:
-            ovn_connection.execute(
+        run_commands(
+            [
                 self.idl.lrp_set_gateway_chassis(
-                    lrp_name, chassis, priority=priority
+                    lrp_name, chassis, priority=len(chassis_names) - index
                 )
-            )
-            priority -= 1
+                for index, chassis in enumerate(chassis_names)
+            ],
+            transaction,
+        )

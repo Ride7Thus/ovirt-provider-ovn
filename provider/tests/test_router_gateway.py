@@ -93,13 +93,18 @@ class TestRemoveRouterInterfaceBySubnet(object):
             '77777777-7777-7777-7777-777777777777', '10.0.0.1'
         )
         setup_interface(api, lsp, lrp)
+        tx = mock.Mock()
 
-        result = api._delete_router_interface_by_subnet(ROUTER_ID, SUBNET_ID)
+        result = api._delete_router_interface_by_subnet(
+            ROUTER_ID, SUBNET_ID, tx
+        )
         rest = RemoveRouterInterfaceMapper.row2rest(result)
 
         assert rest['port_id'] == lsp.name
         assert json.loads(json.dumps(rest))['port_id'] == lsp.name
-        api.ovn_north.remove_lsp.assert_called_once_with(lsp.name)
+        api.ovn_north.remove_lsp.assert_called_once_with(
+            lsp.name, transaction=tx
+        )
 
     def test_removing_the_gateway_subnet_clears_the_gateway(self):
         api = make_api()
@@ -107,23 +112,22 @@ class TestRemoveRouterInterfaceBySubnet(object):
             '88888888-8888-8888-8888-888888888888', '10.0.0.5'
         )
         lr = setup_interface(api, lsp, lrp, gateway_port=lsp.name)
+        tx = mock.Mock()
 
-        api._delete_router_interface_by_subnet(ROUTER_ID, SUBNET_ID)
+        api._delete_router_interface_by_subnet(ROUTER_ID, SUBNET_ID, tx)
 
         api.ovn_north.remove_key_from_column.assert_any_call(
             ovnconst.TABLE_LR,
             ROUTER_ID,
             ovnconst.ROW_LR_EXTERNAL_IDS,
             RouterMapper.OVN_ROUTER_GATEWAY_PORT,
+            transaction=tx,
         )
         api.ovn_north.remove_static_route.assert_any_call(
-            lr, ovnconst.DEFAULT_ROUTE4
+            lr, ovnconst.DEFAULT_ROUTE4, transaction=tx
         )
-        api.ovn_north.remove_key_from_column.assert_any_call(
-            ovnconst.TABLE_LS,
-            NETWORK_ID,
-            ovnconst.ROW_LS_OTHER_CONFIG,
-            ovnconst.LS_OPTION_EXCLUDE_IPS,
+        api.ovn_north.update_exclude_ips.assert_called_once_with(
+            NETWORK_ID, release=['10.0.0.5'], transaction=tx
         )
 
 
@@ -295,11 +299,12 @@ class TestGatewayDefaultRoute(object):
         api = self._update_routes(
             lr, [{'destination': '192.168.60.0/24', 'nexthop': '10.0.0.253'}]
         )
+        tx = api.tx_manager.transaction.return_value.__enter__.return_value
         api.ovn_north.remove_static_route.assert_called_once_with(
-            lr, '192.168.50.0/24'
+            lr, '192.168.50.0/24', transaction=tx
         )
         api.ovn_north.add_route.assert_called_once_with(
-            ROUTER_ID, '192.168.60.0/24', '10.0.0.253'
+            ROUTER_ID, '192.168.60.0/24', '10.0.0.253', transaction=tx
         )
 
     def test_put_empty_routes_keeps_the_gateway_route(self):
@@ -324,7 +329,11 @@ class TestGatewayDefaultRoute(object):
         lr = make_router_lr([GW_ROUTE], gateway=False)
         api = self._update_routes(lr, [])
         api.ovn_north.remove_static_route.assert_called_once_with(
-            lr, ovnconst.DEFAULT_ROUTE4
+            lr,
+            ovnconst.DEFAULT_ROUTE4,
+            transaction=(
+                api.tx_manager.transaction.return_value.__enter__.return_value
+            ),
         )
 
 
@@ -359,12 +368,7 @@ class TestResendingTheGateway(object):
             },
             ROUTER_ID,
         )
-        exclude_ips_writes = [
-            c
-            for c in api.ovn_north.db_set.call_args_list
-            if c.args[0] == ovnconst.TABLE_LS
-        ]
-        assert exclude_ips_writes == []
+        api.ovn_north.update_exclude_ips.assert_not_called()
         api.ovn_north.add_lrp.assert_not_called()
 
 

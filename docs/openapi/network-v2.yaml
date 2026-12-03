@@ -1591,7 +1591,17 @@ components:
           type: boolean
           default: true
         external_gateway_info:
-          $ref: '#/components/schemas/ExternalGatewayInfoRequest'
+          description: |
+            On an update, `{}` or `null` removes the router's external
+            gateway and releases its address, as in neutron (`openstack
+            router unset --external-gateway`); leaving the attribute out
+            keeps the gateway. On a create, both mean no gateway. The
+            gateway's `ip_address` must belong to its subnet.
+          oneOf:
+            - $ref: '#/components/schemas/ExternalGatewayInfoRequest'
+            - type: object
+              maxProperties: 0
+            - type: 'null'
         routes:
           type: array
           description: |
