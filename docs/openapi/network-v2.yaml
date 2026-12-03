@@ -1435,8 +1435,10 @@ components:
           type: boolean
         security_groups:
           type: array
+          description: Ids of security groups; the default group may also be
+            given by any spelling of its name (default, Default, DEFAULT, ...).
           items:
-            $ref: '#/components/schemas/Uuid'
+            type: string
 
     PortCreate:
       allOf:

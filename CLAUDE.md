@@ -52,7 +52,7 @@ Nothing is installed on the host: no pip, no virtualenv. Everything runs in cont
   - `flake8 provider driver`
   - `PYTHONPATH=provider pylint --errors-only provider driver`
   - `PYTHONPATH=provider python automation/check_openapi.py`
-  - the unit tests
+  - the unit tests, including `provider/tests/test_openapi_contract.py`, which needs `jsonschema` and `pyyaml` (the `openapi` tox env runs it; without them it is skipped)
   
   CI runs them on el8, el9 and el10, plus the integration tests.
 - Unit test style for new logic: build the API with `object.__new__(NeutronApi)` and `MagicMock` `idl`/`ovn_north`/`tx_manager` (see `tests/test_router_gateway.py`, `tests/test_metadata.py`), and assert on the commands added to the transaction. A new test must fail without the change.
@@ -64,7 +64,7 @@ Nothing is installed on the host: no pip, no virtualenv. Everything runs in cont
 
 - Code, comments, docs, commit messages and PR descriptions are in English.
 - Do not add `#` comments. A file that needs explanation gets it in its header (module docstring); functions get docstrings. Functional directives (`# pylint: disable=...`, `# noqa`) stay. Check `git diff origin/master -U0 | grep '^+.*#'` before a PR.
-- A change to the API updates its contract in `docs/openapi/` (`check_openapi.py` compares paths and methods with the served routes). A new option goes into `README.adoc` and the sample `provider/ovirt-provider-ovn.conf`. A new feature gets a spec in `docs/specs/`. Problems found but not fixed go into `BACKLOG.md`.
+- A change to the API updates its contract in `docs/openapi/`: `check_openapi.py` compares paths and methods with the served routes, and `test_openapi_contract.py` validates the mappers' responses, the accepted request attributes and the error bodies against the schemas. A new response field or request attribute gets a case there. A new option goes into `README.adoc` and the sample `provider/ovirt-provider-ovn.conf`. A new feature gets a spec in `docs/specs/`. Problems found but not fixed go into `BACKLOG.md`.
 - Defaults must not change the behavior of existing installations after an update. New behavior is opt-in (e.g. `ovirt-admin-role-scope=system`, networks without `ovn_metadata_enabled` are off).
 - Commits: imperative subject; the body explains why and how the change was verified. Attribution trailers as configured.
 

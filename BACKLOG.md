@@ -22,13 +22,6 @@ To fix:
 - Check that the provider code still works with 3.x, not only the tests.
 - Remove the `ovsdbapp<3` pin from `tox.ini`.
 
-## OpenAPI check does not cover bodies
-
-`automation/check_openapi.py` only compares paths and methods with the
-served routes. Validating the mappers' output (`row2rest()`) and the
-accepted input against the schemas in `docs/openapi/` would catch a mapper
-change that forgets the contract.
-
 ## Network load balancer (Octavia v2 API): what is left
 
 The Octavia v2 API is served on `[PROVIDER] octavia-port` (design and
