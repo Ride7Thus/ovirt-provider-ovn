@@ -20,6 +20,9 @@
 from __future__ import absolute_import
 
 import uuid
+
+from ovsdbapp.backend.ovs_idl.idlutils import RowNotFound
+
 import constants as ovnconst
 import neutron.ip as ip_utils
 import neutron.metadata as metadata
@@ -68,9 +71,24 @@ class PortsApi(NeutronApiBase):
         if ls is None:
             ls = self._get_port_network(lsp)
         dhcp_options = self._get_dhcp(lsp, ls)
-        lrp_name = lsp.options.get(ovnconst.LSP_OPTION_ROUTER_PORT)
-        lrp = self.ovn_north.get_lrp(lrp_name=lrp_name) if lrp_name else None
+        lrp = self._get_router_port_of(lsp)
         return NetworkPort(lsp=lsp, ls=ls, dhcp_options=dhcp_options, lrp=lrp)
+
+    def _get_router_port_of(self, lsp):
+        """
+        The Logical_Router_Port a router LSP points to, or None.
+
+        A router interface is added in several transactions: the LSP points
+        to its LRP before the LRP exists. A port read in between is reported
+        without the router's address instead of failing the request.
+        """
+        lrp_name = lsp.options.get(ovnconst.LSP_OPTION_ROUTER_PORT)
+        if not lrp_name:
+            return None
+        try:
+            return self.ovn_north.get_lrp(lrp_name=lrp_name)
+        except RowNotFound:
+            return None
 
     def _get_dhcp(self, lsp, ls):
         dhcp_id = None
