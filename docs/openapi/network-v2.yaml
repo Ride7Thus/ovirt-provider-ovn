@@ -1128,7 +1128,7 @@ components:
 
     Network:
       type: object
-      required: [id, name, tenant_id, status, port_security_enabled, ovn_metadata_enabled, mtu, description]
+      required: [id, name, tenant_id, status, admin_state_up, router:external, port_security_enabled, ovn_metadata_enabled, mtu, description]
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
@@ -1141,6 +1141,15 @@ components:
         status:
           type: string
           const: ACTIVE
+        admin_state_up:
+          type: boolean
+          const: true
+          description: An OVN logical switch can not be disabled.
+        router:external:
+          type: boolean
+          description: As set by the client; false when never set. Kept for
+            clients that look for external networks, the provider does not
+            restrict router gateways or floating IPs to them.
         port_security_enabled:
           type: boolean
         ovn_metadata_enabled:
@@ -1170,6 +1179,30 @@ components:
           type: string
         description:
           $ref: '#/components/schemas/Description'
+        admin_state_up:
+          type: boolean
+          const: true
+          description: Only true is accepted; false answers 400.
+        router:external:
+          type: boolean
+        segments:
+          type: array
+          minItems: 1
+          maxItems: 1
+          description: |
+            The multiprovider extension, as Terraform sends it: one segment,
+            taken as the provider:* attributes, which can not be given as
+            well. A segmentation id of 0 or null means none.
+          items:
+            type: object
+            properties:
+              provider:network_type:
+                type: string
+                enum: [flat, vlan]
+              provider:physical_network:
+                type: string
+              provider:segmentation_id:
+                type: [integer, string, 'null']
         mtu:
           type: integer
           description: At most `max-allowed-mtu` of the provider configuration, unless that is 0.

@@ -78,6 +78,7 @@ class NetworksApi(NeutronApiBase):
         port_security_enabled=None,
         ovn_metadata_enabled=None,
         description=None,
+        external=None,
     ):
         validate_metadata_flag(ovn_metadata_enabled, bool(localnet), name)
         if ovn_metadata_enabled is None:
@@ -94,6 +95,7 @@ class NetworksApi(NeutronApiBase):
                     port_security_enabled,
                     transaction=tx,
                     description=description,
+                    external=external,
                 )
             else:
                 network_id = self._create_network(
@@ -103,6 +105,7 @@ class NetworksApi(NeutronApiBase):
                     port_security_enabled,
                     ovn_metadata_enabled,
                     description=description,
+                    external=external,
                 )
         return self._get_network(self.ovn_north.get_ls(ls_id=network_id))
 
@@ -114,6 +117,7 @@ class NetworksApi(NeutronApiBase):
         port_security=None,
         ovn_metadata=False,
         description=None,
+        external=None,
     ):
         external_ids_dict = {
             NetworkMapper.OVN_NETWORK_NAME: name,
@@ -121,6 +125,10 @@ class NetworksApi(NeutronApiBase):
         }
         if description:
             external_ids_dict[NetworkMapper.OVN_DESCRIPTION] = description
+        if external is not None:
+            external_ids_dict[NetworkMapper.OVN_ROUTER_EXTERNAL] = str(
+                external
+            )
         if mtu is not None:
             external_ids_dict[NetworkMapper.OVN_MTU] = str(mtu)
         external_ids_dict[NetworkMapper.OVN_NETWORK_PORT_SECURITY] = str(
@@ -152,6 +160,7 @@ class NetworksApi(NeutronApiBase):
         port_security_enabled,
         transaction,
         description=None,
+        external=None,
     ):
         network_uuid = self._create_network(
             name,
@@ -159,6 +168,7 @@ class NetworksApi(NeutronApiBase):
             mtu,
             port_security_enabled,
             description=description,
+            external=external,
         )
         lsp_id = self._create_port(
             ovnconst.LOCALNET_SWITCH_PORT_NAME,
@@ -180,6 +190,7 @@ class NetworksApi(NeutronApiBase):
         port_security_enabled=None,
         ovn_metadata_enabled=None,
         description=None,
+        external=None,
     ):
         validate_metadata_flag(
             (
@@ -201,6 +212,7 @@ class NetworksApi(NeutronApiBase):
                 tx,
                 ovn_metadata=ovn_metadata_enabled,
                 description=description,
+                external=external,
             )
             self._update_localnet_on_network(network_id, localnet, vlan, tx)
         self.sync_metadata(network_id)
@@ -215,6 +227,7 @@ class NetworksApi(NeutronApiBase):
         transaction,
         ovn_metadata=None,
         description=None,
+        external=None,
     ):
         current_external_ids = self.ovn_north.get_ls(
             ls_id=network_id
@@ -236,6 +249,10 @@ class NetworksApi(NeutronApiBase):
             )
         if description is not None:
             relevant_external_ids[NetworkMapper.OVN_DESCRIPTION] = description
+        if external is not None:
+            relevant_external_ids[NetworkMapper.OVN_ROUTER_EXTERNAL] = str(
+                external
+            )
         new_external_ids = self._generate_external_ids(
             current_external_ids, **relevant_external_ids
         )

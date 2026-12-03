@@ -530,6 +530,22 @@ FULL_REQUESTS = [
         },
     ),
     (
+        'NetworkCreate',
+        NetworkMapper.validate_add_rest_input,
+        {
+            'name': 'ext',
+            'admin_state_up': True,
+            'router:external': True,
+            'segments': [
+                {
+                    'provider:network_type': 'flat',
+                    'provider:physical_network': 'physnet',
+                    'provider:segmentation_id': 0,
+                }
+            ],
+        },
+    ),
+    (
         'NetworkUpdate',
         NetworkMapper.validate_update_rest_input,
         {'name': 'n', 'description': '', 'mtu': 1300},
@@ -625,7 +641,10 @@ class TestFullRequests(object):
     @pytest.mark.parametrize(
         'schema,validate_input,body',
         FULL_REQUESTS,
-        ids=[request[0] for request in FULL_REQUESTS],
+        ids=[
+            '{}-{}'.format(request[0], index)
+            for index, request in enumerate(FULL_REQUESTS)
+        ],
     )
     def test_accepted(self, schema, validate_input, body):
         validate(NETWORK_SPEC, schema, body)

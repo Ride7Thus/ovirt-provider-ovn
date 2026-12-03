@@ -259,6 +259,96 @@ class TestDescriptionOutput(object):
         assert rest['description'] == 'hello'
 
 
+class TestNetworkSegments(object):
+    def _call(self, rest):
+        NetworkMapper.validate_add_rest_input(rest)
+        func = mock.Mock()
+        NetworkMapper.rest2row(None, func, rest, None)
+        return func.call_args.kwargs
+
+    def test_flat_segment_as_terraform_sends_it(self):
+        kwargs = self._call(
+            {
+                'name': 'ext',
+                'router:external': True,
+                'segments': [
+                    {
+                        'provider:network_type': 'flat',
+                        'provider:physical_network': 'physnet',
+                        'provider:segmentation_id': 0,
+                    }
+                ],
+            }
+        )
+        assert (kwargs['localnet'], kwargs['vlan']) == ('physnet', None)
+        assert kwargs['external'] is True
+
+    def test_vlan_segment(self):
+        kwargs = self._call(
+            {
+                'name': 'v',
+                'segments': [
+                    {
+                        'provider:network_type': 'vlan',
+                        'provider:physical_network': 'physnet',
+                        'provider:segmentation_id': 7,
+                    }
+                ],
+            }
+        )
+        assert (kwargs['localnet'], kwargs['vlan']) == ('physnet', 7)
+
+    @pytest.mark.parametrize(
+        'rest',
+        [
+            {'name': 'n', 'segments': []},
+            {'name': 'n', 'segments': [{}, {}]},
+            {'name': 'n', 'segments': ['flat']},
+            {
+                'name': 'n',
+                'provider:network_type': 'flat',
+                'segments': [{'provider:network_type': 'flat'}],
+            },
+        ],
+        ids=['none', 'two', 'not-an-object', 'with-provider-attributes'],
+    )
+    def test_invalid_segments(self, rest):
+        with pytest.raises(RestDataError):
+            NetworkMapper.validate_add_rest_input(rest)
+
+    def test_network_admin_state_up_false_is_refused(self):
+        with pytest.raises(RestDataError, match='admin_state_up false'):
+            NetworkMapper.validate_add_rest_input(
+                {'name': 'n', 'admin_state_up': False}
+            )
+        NetworkMapper.validate_add_rest_input(
+            {'name': 'n', 'admin_state_up': True}
+        )
+
+    def test_router_external_must_be_boolean(self):
+        with pytest.raises(RestDataError):
+            NetworkMapper.validate_add_rest_input(
+                {'name': 'n', 'router:external': 'yes'}
+            )
+
+    @pytest.mark.parametrize(
+        'external_ids,external',
+        [({}, False), ({'ovirt_router_external': 'True'}, True)],
+    )
+    def test_network_response(self, external_ids, external):
+        ls = SimpleNamespace(uuid='n1', name='n', external_ids=external_ids)
+        rest = NetworkMapper.row2rest(Network(ls=ls, localnet_lsp=None))
+        assert rest['router:external'] is external
+        assert rest['admin_state_up'] is True
+
+    def test_new_external_network(self):
+        api = object.__new__(NeutronApi)
+        api.ovn_north = mock.MagicMock()
+        api._create_network('n', mock.Mock(), external=True)
+        external_ids = api.ovn_north.add_ls.call_args.kwargs['external_ids']
+        assert external_ids[NetworkMapper.OVN_ROUTER_EXTERNAL] == 'True'
+
+
 class TestDescriptionWrite(object):
     def test_port_values(self):
         api = object.__new__(NeutronApi)
