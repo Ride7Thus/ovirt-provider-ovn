@@ -97,6 +97,16 @@ class TestUserCollections(object):
         roles = api.get_user_roles(USER_ID, **_kwargs())
         assert [r['id'] for r in roles] == ['r1', 'r2']
 
+    def test_permissions(self, requests_mock):
+        requests_mock.get(
+            '{}/users/{}/permissions'.format(API_URL, USER_ID),
+            text=json.dumps(
+                {'permission': [{'id': 'p1', 'role': {'id': 'r1'}}]}
+            ),
+        )
+        permissions = api.get_user_permissions(USER_ID, **_kwargs())
+        assert [p['role']['id'] for p in permissions] == ['r1']
+
     def test_no_groups(self, requests_mock):
         requests_mock.get(
             '{}/users/{}/groups'.format(API_URL, USER_ID), text='{}'
