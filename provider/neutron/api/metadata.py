@@ -15,6 +15,14 @@
 # Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
 #
 # Refer to the README and COPYING files for full details of the license
+"""
+The metadata port of a network and the DHCP route to it, see
+neutron.metadata and docs/specs/metadata.md.
+
+MetadataApi is a mixin of NeutronApi and calls the other resource APIs
+through it (_get_localnet_lsp, _allocate_ip_address), which pylint can not
+see: no-member is disabled for this module.
+"""
 
 from __future__ import absolute_import
 
@@ -29,18 +37,13 @@ from neutron.mappers.base import Mapper
 from neutron.mappers.networks import NetworkMapper
 from ovirt_provider_config_common import dhcp_mtu
 
-
-# The resource APIs are mixins of NeutronApi and call each other through
-# it, which pylint can not see.
 # pylint: disable=no-member
 
 
 class MetadataApi(NeutronApiBase):
     """
-    The metadata port of a network and the DHCP route to it (see
-    neutron.metadata). sync_metadata() brings OVN NB to the state the network
-    asks for; the operations that change that state call it after they are
-    committed.
+    sync_metadata() brings OVN NB to the state the network asks for; the
+    operations that change that state call it after they are committed.
     """
 
     def sync_metadata(self, network_id):

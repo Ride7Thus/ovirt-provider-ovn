@@ -109,7 +109,6 @@ class NetworkMapper(Mapper):
                     )
                 )
             ),
-            # A network created before the flag existed has it off
             NetworkMapper.REST_OVN_METADATA_ENABLED: Mapper._str2bool(
                 str(ls.external_ids.get(metadata.OVN_METADATA_ENABLED, False))
             ),

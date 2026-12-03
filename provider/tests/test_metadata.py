@@ -208,7 +208,6 @@ class TestContract(object):
 
     def test_is_metadata_port(self):
         assert metadata.is_metadata_port(meta_port('10.0.0.2'))
-        # a localport of someone else
         assert not metadata.is_metadata_port(
             lsp('other', port_type=ovnconst.LSP_TYPE_LOCALPORT)
         )
@@ -263,7 +262,6 @@ class TestSyncCreates(object):
     def test_without_gateway(self):
         api = make_api(network(), subnet(gateway=None))
         api.sync_metadata(NETWORK_ID)
-        # OVN keeps the first host address even without a gateway
         assert added_port(api)['addresses'] == [META_MAC + ' 10.0.0.2']
         assert route_set(api) == '{169.254.169.254/32,10.0.0.2}'
 

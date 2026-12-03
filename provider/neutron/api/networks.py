@@ -15,6 +15,17 @@
 # Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
 #
 # Refer to the README and COPYING files for full details of the license
+"""
+Networks (OVN logical switches).
+
+The OVN metadata service of a network (docs/specs/metadata.md):
+- ovn-metadata-enabled-default does not apply to a network created with a
+  physical network; the flag stays off there.
+- An update replaces the physical network: without localnet the network stops
+  being external, so the flag is checked against the localnet of the request.
+- The metadata port is deleted with the logical switch and does not block the
+  deletion of the network.
+"""
 
 from __future__ import absolute_import
 
@@ -68,7 +79,6 @@ class NetworksApi(NeutronApiBase):
     ):
         validate_metadata_flag(ovn_metadata_enabled, bool(localnet), name)
         if ovn_metadata_enabled is None:
-            # The default does not apply to an external network
             ovn_metadata_enabled = (
                 default_ovn_metadata_enabled() and not localnet
             )
@@ -148,8 +158,6 @@ class NetworksApi(NeutronApiBase):
         port_security_enabled=None,
         ovn_metadata_enabled=None,
     ):
-        # An update replaces the physical network: without localnet the
-        # network stops being external.
         validate_metadata_flag(
             (
                 ovn_metadata_enabled
@@ -309,7 +317,6 @@ class NetworksApi(NeutronApiBase):
         network = self.ovn_north.get_ls(ls_id=network_id)
         if not network:
             raise RestDataError('Network %s does not exist' % network_id)
-        # The metadata port goes with the logical switch
         validate.network_has_no_ports(
             network_id,
             [p for p in network.ports if not metadata.is_metadata_port(p)],

@@ -440,7 +440,6 @@ class PortsApi(NeutronApiBase):
     def delete_port(self, port_id):
         lsp = self.ovn_north.get_lsp(lsp_id=port_id)
         if metadata.is_metadata_port(lsp):
-            # Owned by the network, see neutron.api.metadata
             raise ElementNotFoundError(f'Port {port_id} does not exist')
         validate.port_is_not_connected_to_router(lsp)
         self._validate_port_not_used_by_load_balancers(lsp)

@@ -22,6 +22,14 @@ A network with metadata enabled and an IPv4 subnet has one metadata port:
 a localport LSP, which the agent on every chassis hosting VMs of the network
 binds to a namespace serving 169.254.169.254. The subnet's DHCP options carry
 a classless static route to it. See docs/specs/metadata.md.
+
+Keys:
+- OVN_METADATA_ENABLED: the network flag in Logical_Switch.external_ids.
+- KEY_*: the Logical_Switch_Port.external_ids of the metadata port. ovn-northd
+  copies them to Port_Binding.external_ids, where ovirt-ovn-metadata-agent
+  reads them. They and METADATA_PORT_PREFIX are a contract with the agent: do
+  not rename them.
+- DHCP_CLASSLESS_STATIC_ROUTE: the DHCP_Options.options key of DHCP option 121.
 """
 
 from __future__ import absolute_import
@@ -37,19 +45,14 @@ METADATA_PORT_PREFIX = 'ovnmeta-'
 METADATA_IP_V4 = '169.254.169.254'
 METADATA_ROUTE_V4 = METADATA_IP_V4 + '/32'
 
-# Logical_Switch.external_ids key of the network flag
 OVN_METADATA_ENABLED = 'ovn_metadata_enabled'
 
-# Logical_Switch_Port.external_ids of the metadata port. ovn-northd copies
-# them to Port_Binding.external_ids, where ovirt-ovn-metadata-agent reads
-# them: they are a contract with the agent, do not rename.
 KEY_DEVICE_OWNER = 'ovirt_device_owner'
 KEY_NETWORK_ID = 'ovirt_network_id'
 KEY_CIDRS = 'ovirt_metadata_cidrs'
 KEY_MTU = 'ovirt_mtu'
 DEVICE_OWNER_METADATA = 'ovirt:metadata'
 
-# DHCP_Options.options key of DHCP option 121
 DHCP_CLASSLESS_STATIC_ROUTE = 'classless_static_route'
 
 
