@@ -190,9 +190,17 @@ def execute_in_transaction(idl, commands):
 
 
 class OvnTransactionManager(OvnNbApiIdlImpl):
+    """
+    One OVN NB transaction per API request. The transaction() blocks of a
+    request share it; the outermost block commits it when it finishes, and
+    an exception in any block drops it, so a failed request changes nothing.
+    OVSDB sees the commands only on commit, so dropping is enough.
+    """
+
     def __init__(self, connection):
         super(OvnTransactionManager, self).__init__(connection)
         self._tx = None
+        self._depth = 0
 
     def create_transaction(self, check_error=False, log_errors=True, **kwargs):
         tx = Transaction(
@@ -207,10 +215,21 @@ class OvnTransactionManager(OvnNbApiIdlImpl):
 
     @contextlib.contextmanager
     def transaction(self, check_error=True, log_errors=False, **kwargs):
-        if not self._tx:
+        if self._depth == 0:
             self._tx = self.create_transaction(check_error, log_errors)
+        self._depth += 1
         try:
             yield self._tx
-        finally:
-            self._tx.commit()
+        except BaseException:
+            self._depth -= 1
             self._tx = None
+            raise
+        self._depth -= 1
+        if self._depth:
+            return
+        tx, self._tx = self._tx, None
+        if tx is None:
+            raise RuntimeError(
+                'The transaction was dropped by a failed inner block'
+            )
+        tx.commit()

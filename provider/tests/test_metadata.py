@@ -509,7 +509,7 @@ class TestPortsApi(object):
         api.ovn_north.add_dhcp_options.return_value = new_subnet
         order = mock.Mock()
         api.sync_metadata = order.sync_metadata
-        api.get_update_port_addr_command = order.update_port_addr
+        api._attach_port_to_subnet = order.update_port_addr
         api.get_subnet = mock.Mock(return_value=new_subnet)
         with mock.patch('neutron.api.subnets.SubnetMapper.row2rest'):
             api.add_subnet(

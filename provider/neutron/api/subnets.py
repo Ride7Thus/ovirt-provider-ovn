@@ -30,6 +30,7 @@ The OVN metadata service (docs/specs/metadata.md) follows the subnet:
 from __future__ import absolute_import
 
 from netaddr import IPNetwork
+from netaddr import valid_mac
 import constants as ovnconst
 import neutron.ip as ip_utils
 import neutron.validation as validate
@@ -112,11 +113,27 @@ class SubnetsApi(NeutronApiBase):
         for port in network.ports:
             if self._is_port_address_value_static(port.type):
                 continue
-            self.get_update_port_addr_command(
-                port, network_id=network_id
-            ).execute()
+            self._attach_port_to_subnet(port, subnet, int(ip_version))
 
         return self.get_subnet(subnet.uuid)
+
+    def _attach_port_to_subnet(self, port, subnet, ip_version):
+        """
+        Give a port of the network the DHCP options of the new subnet, and a
+        dynamic address when it has only a MAC (it was created before the
+        network had a subnet). A static address is kept.
+        """
+        command = self.ovn_north.create_ovn_update_command(
+            ovnconst.TABLE_LSP, port.uuid
+        )
+        self.update_port_subnet(command, subnet, ip_version)
+        parts = port.addresses[0].split() if port.addresses else []
+        if len(parts) == 1 and valid_mac(parts[0]):
+            command.add(
+                ovnconst.ROW_LSP_ADDRESSES,
+                ['{} {}'.format(parts[0], ovnconst.LSP_ADDRESS_TYPE_DYNAMIC)],
+            )
+        command.execute()
 
     @staticmethod
     def get_ls_options(cidr):

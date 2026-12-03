@@ -55,6 +55,18 @@ class OvnTransactionManager(OvnNbApiIdlImpl):
 
 ```
 
+### Failed requests and nested blocks (1.3.1)
+
+The implementation in `provider/ovn_connection.py` commits only when the
+outermost `transaction()` block finishes without an exception. An exception
+in any block drops the transaction and is re-raised. OVSDB sees the commands
+only on commit, so a request that fails after it added commands changes
+nothing; before, the commit was in `finally` and, e.g., a `POST /ports` with a
+taken address left a port without an address behind. Nested blocks reuse the
+outer transaction and do not commit it themselves; if a nested block fails and
+the outer one swallows the exception, the outer block raises instead of
+committing a partial transaction.
+
 Then, the client would use it as shown below (example to create a network):
 ```python
 @NetworkMapper.validate_add

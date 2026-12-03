@@ -19,6 +19,8 @@ from __future__ import absolute_import
 
 from unittest import mock
 
+import pytest
+
 import constants as ovnconst
 import ovn_connection
 
@@ -78,3 +80,78 @@ class TestCreateConnection(object):
 
 def assert_no_name_index(rows):
     assert 'name' not in rows.indexes
+
+
+def make_tx_manager():
+    manager = object.__new__(ovn_connection.OvnTransactionManager)
+    manager._tx = None
+    manager._depth = 0
+    manager.transactions = []
+
+    def create_transaction(check_error=False, log_errors=True):
+        tx = mock.Mock(name='tx%d' % len(manager.transactions))
+        manager.transactions.append(tx)
+        manager._tx = tx
+        return tx
+
+    manager.create_transaction = create_transaction
+    return manager
+
+
+class TestTransactionManager(object):
+    def test_commits_when_the_block_succeeds(self):
+        manager = make_tx_manager()
+        with manager.transaction() as tx:
+            tx.add('cmd')
+        tx.commit.assert_called_once_with()
+        assert manager._tx is None
+
+    def test_drops_the_transaction_when_the_block_raises(self):
+        manager = make_tx_manager()
+        with pytest.raises(ValueError):
+            with manager.transaction() as tx:
+                tx.add('cmd')
+                raise ValueError('taken')
+        tx.commit.assert_not_called()
+        assert manager._tx is None
+
+    def test_next_request_gets_a_new_transaction(self):
+        manager = make_tx_manager()
+        with pytest.raises(ValueError):
+            with manager.transaction():
+                raise ValueError('taken')
+        with manager.transaction() as tx:
+            pass
+        assert tx is manager.transactions[1]
+        tx.commit.assert_called_once_with()
+        manager.transactions[0].commit.assert_not_called()
+
+    def test_nested_blocks_share_one_commit(self):
+        manager = make_tx_manager()
+        with manager.transaction() as outer:
+            with manager.transaction() as inner:
+                assert inner is outer
+            outer.commit.assert_not_called()
+        outer.commit.assert_called_once_with()
+        assert len(manager.transactions) == 1
+
+    def test_failed_nested_block_drops_the_whole_transaction(self):
+        manager = make_tx_manager()
+        with pytest.raises(ValueError):
+            with manager.transaction() as outer:
+                with manager.transaction():
+                    raise ValueError('taken')
+        outer.commit.assert_not_called()
+        assert manager._tx is None and manager._depth == 0
+
+    def test_swallowed_nested_failure_is_not_committed(self):
+        manager = make_tx_manager()
+        with pytest.raises(RuntimeError):
+            with manager.transaction() as outer:
+                try:
+                    with manager.transaction():
+                        raise ValueError('taken')
+                except ValueError:
+                    pass
+        outer.commit.assert_not_called()
+        assert manager._depth == 0
