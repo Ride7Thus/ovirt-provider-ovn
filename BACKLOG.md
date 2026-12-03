@@ -1,21 +1,5 @@
 # Backlog
 
-## admin_state_up=false is ignored on port create and update
-
-`PUT /v2.0/ports/<id>` with `admin_state_up: false` answers 200 but does not
-disable the port: `Logical_Switch_Port.enabled` stays as it was. Seen on the
-oVirt test stand (1.2.38 and 1.3.0 alike).
-
-Cause: `PortsApi._update_port_values()` (`provider/neutron/api/ports.py`)
-adds the column with `.add(ROW_LSP_ENABLED, is_enabled, is_enabled)`; the
-third argument is the condition, so `False` is never written. `POST` goes
-through the same function.
-
-To fix: write the column when `is_enabled is not None`. Before that, check
-what oVirt Engine sends as `admin_state_up` (e.g. for unplugged vNICs): today
-`false` has no effect, after the fix it stops the traffic of the port, so
-the fix changes the behavior of existing setups.
-
 ## The provider ignores SIGTERM in a container
 
 `podman stop` (and `systemctl stop` of a podman unit) waits the full 10 s

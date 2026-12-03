@@ -248,7 +248,7 @@ class PortsApi(NeutronApiBase):
                 {PortMapper.OVN_DEVICE_OWNER: device_owner},
                 device_owner,
             )
-            .add(ovnconst.ROW_LSP_ENABLED, is_enabled, is_enabled)
+            .add(ovnconst.ROW_LSP_ENABLED, is_enabled, is_enabled is not None)
             .add(
                 ovnconst.ROW_LSP_OPTIONS,
                 {PortMapper.OVN_REQUESTED_CHASSIS: binding_host},
