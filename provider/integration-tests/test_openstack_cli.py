@@ -1,0 +1,614 @@
+# Copyright 2026 the ovirt-provider-ovn contributors
+#
+# This program is free software; you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation; either version 2 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program; if not, write to the Free Software
+# Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
+#
+# Refer to the README and COPYING files for full details of the license
+"""
+Compatibility with the OpenStack CLI (python-openstackclient and
+python-octaviaclient): the commands users and scripts run against Neutron and
+Octavia, written as on a shell, with their output read back as JSON.
+
+The CLI finds the provider through the Keystone v2 catalog of the cloud
+"ovirt" in ansible/clouds.yml, or in the file named by OS_CLIENT_CONFIG_FILE.
+The catalog must point at addresses the test host reaches, including the
+load balancer port.
+
+Known differences from Neutron are marked xfail(strict=True) and described in
+BACKLOG.md ("OpenStack CLI compatibility"); a fix makes them pass, and the
+mark has to go.
+"""
+
+import json
+import os
+import shlex
+import subprocess
+import sys
+import uuid
+
+import pytest
+
+pytest.importorskip('openstackclient')
+pytest.importorskip('octaviaclient')
+
+CLOUDS_FILE = os.environ.get(
+    'OS_CLIENT_CONFIG_FILE',
+    os.path.join(os.path.dirname(__file__), 'ansible', 'clouds.yml'),
+)
+CLOUD = os.environ.get('OS_CLOUD', 'ovirt')
+
+
+class CliError(Exception):
+    def __init__(self, command, result):
+        super(CliError, self).__init__(
+            'openstack {} failed ({}): {}'.format(
+                command, result.returncode, result.stderr.strip()
+            )
+        )
+        self.stderr = result.stderr
+
+
+def osc(command, output=True):
+    """
+    Run "openstack <command>". With output, add -f json and return the parsed
+    output.
+    """
+    args = [sys.executable, '-m', 'openstackclient.shell', '--os-cloud', CLOUD]
+    args += shlex.split(command)
+    if output:
+        args += ['-f', 'json']
+    env = dict(os.environ, OS_CLIENT_CONFIG_FILE=CLOUDS_FILE)
+    result = subprocess.run(
+        args, capture_output=True, text=True, env=env, timeout=300
+    )
+    if result.returncode:
+        raise CliError(command, result)
+    return json.loads(result.stdout) if output else result.stdout
+
+
+def osc_fails(command):
+    with pytest.raises(CliError) as error:
+        osc(command, output=False)
+    return error.value.stderr
+
+
+def ids(listed, key='ID'):
+    return [item[key] for item in listed]
+
+
+def unique(name):
+    return 'osc-{}-{}'.format(name, uuid.uuid4().hex[:6])
+
+
+@pytest.fixture
+def cleanup():
+    """Delete commands, run in reverse order after the test."""
+    commands = []
+    yield commands.append
+    for command in reversed(commands):
+        try:
+            osc(command, output=False)
+        except CliError:
+            pass
+
+
+@pytest.fixture
+def network(cleanup):
+    net = osc('network create ' + unique('net'))
+    cleanup('network delete ' + net['id'])
+    return net
+
+
+@pytest.fixture
+def subnet(cleanup, network):
+    sub = osc(
+        'subnet create {} --network {} --subnet-range 10.40.0.0/24 '
+        '--gateway 10.40.0.1'.format(unique('sub'), network['id'])
+    )
+    cleanup('subnet delete ' + sub['id'])
+    return sub
+
+
+@pytest.fixture
+def external_subnet(cleanup):
+    net = osc(
+        'network create {} --provider-network-type flat '
+        '--provider-physical-network physnet-cli --external'.format(
+            unique('ext')
+        )
+    )
+    cleanup('network delete ' + net['id'])
+    sub = osc(
+        'subnet create {} --network {} --subnet-range 172.31.0.0/24 '
+        '--gateway 172.31.0.1'.format(unique('ext-sub'), net['id'])
+    )
+    cleanup('subnet delete ' + sub['id'])
+    return sub
+
+
+def test_catalog():
+    services = {service['Type'] for service in osc('catalog list')}
+    assert {'identity', 'network', 'load-balancer'} <= services
+
+
+class TestNetworks(object):
+    def test_lifecycle(self, cleanup):
+        name = unique('net')
+        net = osc(
+            'network create {} --mtu 1400 --disable-port-security'.format(name)
+        )
+        cleanup('network delete ' + net['id'])
+        assert net['mtu'] == 1400
+        assert net['port_security_enabled'] is False
+        assert net['status'] == 'ACTIVE'
+
+        assert osc('network show ' + name)['id'] == net['id']
+        assert ids(osc('network list --name ' + name)) == [net['id']]
+
+        osc(
+            'network set --name {}-renamed --mtu 1300 '
+            '--enable-port-security {}'.format(name, net['id']),
+            output=False,
+        )
+        shown = osc('network show ' + net['id'])
+        assert shown['name'] == name + '-renamed'
+        assert shown['mtu'] == 1300
+        assert shown['port_security_enabled'] is True
+
+    def test_provider_network(self, cleanup):
+        net = osc(
+            'network create {} --provider-network-type vlan '
+            '--provider-physical-network physnet-cli '
+            '--provider-segment 42'.format(unique('vlan'))
+        )
+        cleanup('network delete ' + net['id'])
+        shown = osc('network show ' + net['id'])
+        assert shown['provider:network_type'] == 'vlan'
+        assert shown['provider:physical_network'] == 'physnet-cli'
+        assert shown['provider:segmentation_id'] == 42
+
+    def test_invalid_vlan_is_refused_with_a_reason(self):
+        error = osc_fails(
+            'network create {} --provider-network-type vlan '
+            '--provider-physical-network physnet-cli '
+            '--provider-segment 5000'.format(unique('vlan'))
+        )
+        assert 'VLAN id from 1 to 4094' in error
+
+    def test_delete_several(self):
+        created = [osc('network create ' + unique('del'))['id'] for _ in '12']
+        osc('network delete ' + ' '.join(created), output=False)
+        assert not set(ids(osc('network list'))) & set(created)
+
+    @pytest.mark.xfail(strict=True, reason='description is not stored')
+    def test_description(self, network):
+        osc('network set --description hello ' + network['id'], output=False)
+        assert osc('network show ' + network['id'])['description'] == 'hello'
+
+
+class TestSubnets(object):
+    def test_lifecycle(self, network, cleanup):
+        sub = osc(
+            'subnet create {} --network {} --subnet-range 10.41.0.0/24 '
+            '--gateway 10.41.0.1 --dns-nameserver 8.8.8.8'.format(
+                unique('sub'), network['id']
+            )
+        )
+        cleanup('subnet delete ' + sub['id'])
+        assert sub['cidr'] == '10.41.0.0/24'
+        assert sub['gateway_ip'] == '10.41.0.1'
+        assert sub['dns_nameservers'] == ['8.8.8.8']
+        assert sub['enable_dhcp'] is True
+
+        listed = osc('subnet list --network ' + network['id'])
+        assert ids(listed) == [sub['id']]
+
+        osc(
+            'subnet set --name renamed --gateway 10.41.0.254 '
+            '--dns-nameserver 1.1.1.1 ' + sub['id'],
+            output=False,
+        )
+        shown = osc('subnet show ' + sub['id'])
+        assert shown['name'] == 'renamed'
+        assert shown['gateway_ip'] == '10.41.0.254'
+        assert '1.1.1.1' in shown['dns_nameservers']
+
+    def test_ipv6_stateless(self, network, cleanup):
+        sub = osc(
+            'subnet create {} --network {} --ip-version 6 '
+            '--subnet-range fd00:41::/64 '
+            '--ipv6-address-mode dhcpv6-stateless '
+            '--ipv6-ra-mode dhcpv6-stateless'.format(
+                unique('sub6'), network['id']
+            )
+        )
+        cleanup('subnet delete ' + sub['id'])
+        assert sub['ip_version'] == 6
+        assert sub['ipv6_address_mode'] == 'dhcpv6-stateless'
+
+    def test_no_dhcp_is_refused_with_a_reason(self, network):
+        error = osc_fails(
+            'subnet create {} --network {} --subnet-range 10.42.0.0/24 '
+            '--no-dhcp'.format(unique('nodhcp'), network['id'])
+        )
+        assert 'enable_dhcp value to False is not supported' in error
+
+
+class TestPorts(object):
+    def test_lifecycle(self, network, subnet, cleanup):
+        port = osc(
+            'port create {} --network {} '
+            '--fixed-ip subnet={},ip-address=10.40.0.50 '
+            '--mac-address fa:16:3e:00:40:50 '
+            '--device-owner oVirt --device vm-cli'.format(
+                unique('port'), network['id'], subnet['id']
+            )
+        )
+        cleanup('port delete ' + port['id'])
+        assert port['fixed_ips'] == [
+            {'ip_address': '10.40.0.50', 'subnet_id': subnet['id']}
+        ]
+        assert port['mac_address'] == 'fa:16:3e:00:40:50'
+        assert port['device_owner'] == 'oVirt'
+        assert port['device_id'] == 'vm-cli'
+
+        for flt in (
+            '--network ' + network['id'],
+            '--mac-address fa:16:3e:00:40:50',
+            '--device-owner oVirt',
+        ):
+            assert port['id'] in ids(osc('port list ' + flt)), flt
+
+        osc(
+            'port set --name renamed --no-fixed-ip '
+            '--fixed-ip subnet={},ip-address=10.40.0.60 {}'.format(
+                subnet['id'], port['id']
+            ),
+            output=False,
+        )
+        shown = osc('port show ' + port['id'])
+        assert shown['name'] == 'renamed'
+        assert ids(shown['fixed_ips'], 'ip_address') == ['10.40.0.60']
+
+    @pytest.mark.xfail(
+        strict=True, reason='ports can not be filtered by fixed_ips'
+    )
+    def test_filter_by_fixed_ip(self, network, subnet, cleanup):
+        for address in ('10.40.0.55', '10.40.0.56'):
+            port = osc(
+                'port create {} --network {} --fixed-ip ip-address={}'.format(
+                    unique('f'), network['id'], address
+                )
+            )
+            cleanup('port delete ' + port['id'])
+        listed = osc('port list --fixed-ip ip-address=10.40.0.56')
+        assert ids(listed) == [port['id']]
+
+    def test_dynamic_address(self, network, subnet, cleanup):
+        port = osc(
+            'port create {} --network {}'.format(unique('dyn'), network['id'])
+        )
+        cleanup('port delete ' + port['id'])
+        [fixed_ip] = osc('port show ' + port['id'])['fixed_ips']
+        assert fixed_ip['subnet_id'] == subnet['id']
+        assert fixed_ip['ip_address'].startswith('10.40.0.')
+
+    def test_taken_address_is_refused_and_leaves_nothing(
+        self, network, subnet, cleanup
+    ):
+        create = 'port create {} --network {} --fixed-ip ip-address=10.40.0.70'
+        port = osc(create.format(unique('a'), network['id']))
+        cleanup('port delete ' + port['id'])
+        error = osc_fails(create.format(unique('b'), network['id']))
+        assert 'already in use' in error
+        listed = osc('port list --network ' + network['id'])
+        assert ids(listed) == [port['id']]
+
+    def test_port_security(self, network, subnet, cleanup):
+        port = osc(
+            'port create {} --network {} --enable-port-security'.format(
+                unique('sec'), network['id']
+            )
+        )
+        cleanup('port delete ' + port['id'])
+        assert port['port_security_enabled'] is True
+        osc(
+            'port set --no-security-group --disable-port-security '
+            + port['id'],
+            output=False,
+        )
+        shown = osc('port show ' + port['id'])
+        assert shown['port_security_enabled'] is False
+        assert shown['security_group_ids'] == []
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason='admin_state_up is enabled and bound to a chassis',
+    )
+    def test_admin_state_up_is_the_administrative_state(
+        self, network, cleanup
+    ):
+        port = osc(
+            'port create {} --network {}'.format(unique('adm'), network['id'])
+        )
+        cleanup('port delete ' + port['id'])
+        assert port['admin_state_up'] is True
+
+    @pytest.mark.xfail(strict=True, reason='ports have no status')
+    def test_status(self, network, cleanup):
+        port = osc(
+            'port create {} --network {}'.format(unique('st'), network['id'])
+        )
+        cleanup('port delete ' + port['id'])
+        assert port['status'] in ('ACTIVE', 'DOWN')
+
+
+class TestSecurityGroups(object):
+    def test_lifecycle(self, cleanup):
+        name = unique('sg')
+        group = osc('security group create {} --description cli'.format(name))
+        cleanup('security group delete ' + group['id'])
+        assert group['description'] == 'cli'
+
+        rules = [
+            '--protocol tcp --dst-port 22 --remote-ip 10.0.0.0/8 '
+            '--description ssh',
+            '--protocol tcp --dst-port 8000:8080',
+            '--protocol icmp --ingress',
+            '--egress --ethertype IPv6',
+            '--protocol udp --dst-port 53 --remote-group ' + group['id'],
+        ]
+        created = [
+            osc('security group rule create {} {}'.format(rule, group['id']))
+            for rule in rules
+        ]
+        ssh, web = created[0], created[1]
+        assert (ssh['port_range_min'], ssh['port_range_max']) == (22, 22)
+        assert ssh['remote_ip_prefix'] == '10.0.0.0/8'
+        assert ssh['description'] == 'ssh'
+        assert ssh['ether_type'] == 'IPv4'
+        assert (web['port_range_min'], web['port_range_max']) == (8000, 8080)
+        assert created[4]['remote_group_id'] == group['id']
+
+        listed = osc('security group rule list ' + group['id'])
+        assert set(ids(created, 'id')) <= set(ids(listed))
+        tcp = osc('security group rule list --protocol tcp ' + group['id'])
+        assert set(ids(tcp)) == {ssh['id'], web['id']}
+
+        osc(
+            'security group set --name {}-2 --description "cli 2" {}'.format(
+                name, group['id']
+            ),
+            output=False,
+        )
+        shown = osc('security group show ' + group['id'])
+        assert (shown['name'], shown['description']) == (name + '-2', 'cli 2')
+
+        osc('security group rule delete ' + created[2]['id'], output=False)
+        listed = osc('security group rule list ' + group['id'])
+        assert created[2]['id'] not in ids(listed)
+
+    def test_port_with_a_group(self, network, subnet, cleanup):
+        group = osc('security group create ' + unique('sg'))
+        cleanup('security group delete ' + group['id'])
+        port = osc(
+            'port create {} --network {} --security-group {}'.format(
+                unique('p'), network['id'], group['id']
+            )
+        )
+        cleanup('port delete ' + port['id'])
+        assert group['id'] in port['security_group_ids']
+
+    @pytest.mark.xfail(
+        strict=True, reason='there is no "default" security group'
+    )
+    def test_default_group(self):
+        assert osc('security group show default')['name'] == 'default'
+
+
+class TestRouters(object):
+    def test_lifecycle(self, subnet, external_subnet, cleanup):
+        router = osc('router create ' + unique('router'))
+        rid = router['id']
+        cleanup('router delete ' + rid)
+        assert router['admin_state_up'] is True
+        assert router['status'] == 'ACTIVE'
+
+        osc('router add subnet {} {}'.format(rid, subnet['id']), output=False)
+        cleanup('router remove subnet {} {}'.format(rid, subnet['id']))
+        osc(
+            'router set --external-gateway {} '
+            '--fixed-ip subnet={},ip-address=172.31.0.10 {}'.format(
+                external_subnet['network_id'], external_subnet['id'], rid
+            ),
+            output=False,
+        )
+        cleanup('router unset --external-gateway ' + rid)
+        gateway = osc('router show ' + rid)['external_gateway_info']
+        assert gateway['network_id'] == external_subnet['network_id']
+        assert gateway['enable_snat'] is True
+        assert gateway['external_fixed_ips'] == [
+            {'subnet_id': external_subnet['id'], 'ip_address': '172.31.0.10'}
+        ]
+
+        osc(
+            'router set --external-gateway {} --disable-snat {}'.format(
+                external_subnet['network_id'], rid
+            ),
+            output=False,
+        )
+        gateway = osc('router show ' + rid)['external_gateway_info']
+        assert gateway['enable_snat'] is False
+
+        route = 'destination=192.168.60.0/24,gateway=10.40.0.100'
+        osc('router set --route {} {}'.format(route, rid), output=False)
+        assert osc('router show ' + rid)['routes'] == [
+            {'destination': '192.168.60.0/24', 'nexthop': '10.40.0.100'}
+        ]
+        osc('router unset --route {} {}'.format(route, rid), output=False)
+        assert osc('router show ' + rid)['routes'] == []
+
+        osc('router set --name renamed --disable ' + rid, output=False)
+        shown = osc('router show ' + rid)
+        assert (shown['name'], shown['admin_state_up']) == ('renamed', False)
+
+    def test_interface_by_port(self, network, subnet, cleanup):
+        router = osc('router create ' + unique('router'))
+        cleanup('router delete ' + router['id'])
+        port = osc(
+            'port create {} --network {} '
+            '--fixed-ip ip-address=10.40.0.1'.format(
+                unique('rp'), network['id']
+            )
+        )
+        cleanup('port delete ' + port['id'])
+        osc(
+            'router add port {} {}'.format(router['id'], port['id']),
+            output=False,
+        )
+        cleanup('router remove port {} {}'.format(router['id'], port['id']))
+        shown = osc('port show ' + port['id'])
+        assert shown['device_owner'] == 'network:router_interface'
+        assert shown['device_id'] == router['id']
+
+
+class TestFloatingIps(object):
+    @pytest.fixture
+    def routed_port(self, network, subnet, external_subnet, cleanup):
+        router = osc('router create ' + unique('router'))
+        rid = router['id']
+        cleanup('router delete ' + rid)
+        osc('router add subnet {} {}'.format(rid, subnet['id']), output=False)
+        cleanup('router remove subnet {} {}'.format(rid, subnet['id']))
+        osc(
+            'router set --external-gateway {} {}'.format(
+                external_subnet['network_id'], rid
+            ),
+            output=False,
+        )
+        cleanup('router unset --external-gateway ' + rid)
+        port = osc(
+            'port create {} --network {} '
+            '--fixed-ip ip-address=10.40.0.90'.format(
+                unique('fp'), network['id']
+            )
+        )
+        cleanup('port delete ' + port['id'])
+        return port
+
+    def test_lifecycle(self, routed_port, external_subnet, cleanup):
+        fip = osc(
+            'floating ip create {} --floating-ip-address 172.31.0.77'.format(
+                external_subnet['network_id']
+            )
+        )
+        cleanup('floating ip delete ' + fip['id'])
+        assert fip['floating_ip_address'] == '172.31.0.77'
+        assert fip['port_id'] is None
+
+        osc(
+            'floating ip set --port {} {}'.format(
+                routed_port['id'], fip['id']
+            ),
+            output=False,
+        )
+        shown = osc('floating ip show ' + fip['id'])
+        assert shown['port_id'] == routed_port['id']
+        assert shown['fixed_ip_address'] == '10.40.0.90'
+        listed = osc('floating ip list --port ' + routed_port['id'])
+        assert ids(listed) == [fip['id']]
+
+        osc('floating ip unset --port ' + fip['id'], output=False)
+        assert osc('floating ip show ' + fip['id'])['port_id'] is None
+
+    def test_create_with_port(self, routed_port, external_subnet, cleanup):
+        fip = osc(
+            'floating ip create {} --port {}'.format(
+                external_subnet['network_id'], routed_port['id']
+            )
+        )
+        cleanup('floating ip delete ' + fip['id'])
+        assert fip['port_id'] == routed_port['id']
+        assert fip['floating_ip_address'].startswith('172.31.0.')
+
+
+class TestLoadBalancers(object):
+    @pytest.fixture
+    def load_balancer(self, subnet, cleanup):
+        lb = osc(
+            'loadbalancer create --name {} --vip-subnet-id {} --wait'.format(
+                unique('lb'), subnet['id']
+            )
+        )
+        cleanup('loadbalancer delete --cascade {} --wait'.format(lb['id']))
+        return lb
+
+    def test_lifecycle(self, load_balancer, subnet):
+        lb = load_balancer
+        assert lb['vip_subnet_id'] == subnet['id']
+        assert lb['provisioning_status'] == 'ACTIVE'
+        assert lb['provider'] == 'ovn'
+
+        listener = osc(
+            'loadbalancer listener create --name {} --protocol TCP '
+            '--protocol-port 80 {} --wait'.format(unique('lsn'), lb['id'])
+        )
+        pool = osc(
+            'loadbalancer pool create --name {} --listener {} '
+            '--protocol TCP --lb-algorithm SOURCE_IP_PORT --wait'.format(
+                unique('pool'), listener['id']
+            )
+        )
+        member = osc(
+            'loadbalancer member create --name m1 --address 10.40.0.80 '
+            '--protocol-port 8080 --subnet-id {} {} --wait'.format(
+                subnet['id'], pool['id']
+            )
+        )
+        monitor = osc(
+            'loadbalancer healthmonitor create --name hm --delay 5 '
+            '--timeout 3 --max-retries 2 --type TCP {} --wait'.format(
+                pool['id']
+            )
+        )
+        assert monitor['pools'][0]['id'] == pool['id']
+
+        members = osc('loadbalancer member list ' + pool['id'])
+        assert ids(members, 'id') == [member['id']]
+        status = osc('loadbalancer status show ' + lb['id'], output=False)
+        assert pool['id'] in status
+        osc('loadbalancer stats show ' + lb['id'])
+
+        osc(
+            'loadbalancer set --name renamed {} --wait'.format(lb['id']),
+            output=False,
+        )
+        assert osc('loadbalancer show ' + lb['id'])['name'] == 'renamed'
+        listed = osc('loadbalancer list --name renamed')
+        assert lb['id'] in ids(listed, 'id')
+
+        osc(
+            'loadbalancer delete --cascade {} --wait'.format(lb['id']),
+            output=False,
+        )
+        assert lb['id'] not in ids(osc('loadbalancer list'), 'id')
+
+    def test_unsupported_algorithm_is_refused_with_a_reason(
+        self, load_balancer
+    ):
+        error = osc_fails(
+            'loadbalancer pool create --loadbalancer {} --protocol TCP '
+            '--lb-algorithm ROUND_ROBIN'.format(load_balancer['id'])
+        )
+        assert 'ROUND_ROBIN is not supported' in error

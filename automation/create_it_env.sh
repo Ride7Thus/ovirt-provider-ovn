@@ -61,7 +61,7 @@ function start_provider_container {
     ${CONTAINER_CMD} run --privileged -d \
 	  -v $PROJECT_ROOT/:$CONTAINER_SRC_CODE_PATH \
 	  $modules_mount \
-	  -p 9696:9696 -p 35357:35357 \
+	  -p 9696:9696 -p 35357:35357 -p 9876:9876 \
     $OVIRT_PROVIDER_OVN_IMG:$IMAGE_TAG
   )"
   enable_ipv6 "$PROVIDER_ID"

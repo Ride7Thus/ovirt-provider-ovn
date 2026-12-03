@@ -57,6 +57,7 @@ Nothing is installed on the host: no pip, no virtualenv. Everything runs in cont
   CI runs them on el8, el9 and el10, plus the integration tests.
 - Unit test style for new logic: build the API with `object.__new__(NeutronApi)` and `MagicMock` `idl`/`ovn_north`/`tx_manager` (see `tests/test_router_gateway.py`, `tests/test_metadata.py`), and assert on the commands added to the transaction. A new test must fail without the change.
 - `ovsdbapp<3` is pinned for the tests (see `BACKLOG.md`).
+- OpenStack CLI compatibility: `provider/integration-tests/test_openstack_cli.py` (python-openstackclient and python-octaviaclient through the Keystone v2 catalog; `OS_CLIENT_CONFIG_FILE` points it at another cloud). Known differences from Neutron are `xfail(strict=True)` and listed in `BACKLOG.md`. Locally it runs from a `python:3.12` container with the two clients and pytest, on the docker network of the OVN and provider containers, with the catalog host resolvable there (`[PROVIDER] provider-host`).
 - Live checks: OVN central containers with the provider running from the tree; NB/SB state checked with `ovn-nbctl`/`ovn-sbctl`. Clean up test networks afterwards.
 
 ## Conventions
