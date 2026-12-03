@@ -194,7 +194,6 @@ class TestRoleScope(object):
     def test_system_and_unknown_scope_read_roles(
         self, mock_search, mock_get_profiles, mock_get_token_info, scope
     ):
-        # a role on a data center only shows up in the permissions
         with _with_role_scope(scope), mock.patch(
             'auth.plugins.ovirt.authorization_by_role.follow_link',
             side_effect=lambda obj, rel, **kwargs: (

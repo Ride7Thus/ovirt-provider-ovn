@@ -16,6 +16,15 @@
 #
 # Refer to the README and COPYING files for full details of the license
 #
+"""
+AuthorizationByRole allows the users that have the role ovirt-admin-role-id.
+
+ovirt-admin-role-scope tells where the role has to be assigned: 'system'
+(default) reads the user's roles, which the engine lists only for the System
+object; 'any' reads the user's permissions, which hold the roles on any
+object (e.g. a data center), assigned to the user or to a group of the user.
+"""
+
 from __future__ import absolute_import
 
 import binascii

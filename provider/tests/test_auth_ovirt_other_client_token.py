@@ -143,8 +143,6 @@ class TestRole(object):
         'scope,valid', [('any', True), ('system', False), (None, False)]
     )
     def test_role_on_data_center(self, engine, scope, valid):
-        # The engine lists in roles only the roles assigned on the System
-        # object; a role on a data center shows up in the permissions only.
         engine.get(USER_URL + '/roles', text=json.dumps({'role': []}))
         engine.get(
             USER_URL + '/permissions',

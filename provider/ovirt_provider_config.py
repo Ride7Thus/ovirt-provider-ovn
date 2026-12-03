@@ -136,8 +136,6 @@ DEFAULT_OVIRT_SSO_CLIENT_SECRET = 'secret'
 DEFAULT_OVIRT_AUTH_TIMEOUT = 110.0
 DEFAULT_ENGINE_NETWORK_ADMIN_USER_NAME = 'netadmin@internal'
 DEFAULT_ENGINE_NETWORK_ADMIN_ROLE_ID = 'def00005-0000-0000-0000-def000000005'
-# Where the role of AuthorizationByRole may be assigned: 'system' (on the
-# System object only) or 'any' (on any object, e.g. a data center)
 OVIRT_ADMIN_ROLE_SCOPE_SYSTEM = 'system'
 OVIRT_ADMIN_ROLE_SCOPE_ANY = 'any'
 DEFAULT_OVIRT_ADMIN_ROLE_SCOPE = OVIRT_ADMIN_ROLE_SCOPE_SYSTEM
