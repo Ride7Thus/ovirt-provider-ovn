@@ -145,6 +145,25 @@ to OVN.
 
 
 %changelog
+* Fri Dec 04 2026 Ride7Thus <dred924@gmail.com> - 1.3.1-1
+- Do not commit the OVN transaction of a failed request
+- Write router interfaces, gateways and router deletion in one transaction
+- Remove the router gateway on an empty external_gateway_info and refuse a
+  gateway address outside its subnet
+- Answer a new port with its dynamic address
+- Write admin_state_up=false to ports; report admin_state_up and status of
+  ports as Neutron does
+- Networks: multiprovider segments, router:external and admin_state_up
+- Default security group under any spelling of "default"; the name is
+  reserved
+- fixed_ips port filter and descriptions of networks, subnets, ports and
+  routers
+- Accept a VLAN id given as a string, refuse invalid ones
+- Give the reason of refused requests, also to the Octavia clients
+- Stop at once on SIGTERM and SIGINT
+- Test compatibility with the OpenStack CLI, Terraform/OpenTofu and the
+  OpenAPI contracts
+
 * Thu Dec 03 2026 Ride7Thus <dred924@gmail.com> - 1.3.0-1
 - Support OVN 24.03
 - Add floating IPs
