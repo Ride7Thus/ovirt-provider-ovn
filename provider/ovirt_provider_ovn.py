@@ -20,10 +20,10 @@
 from __future__ import absolute_import
 
 from threading import Thread
-import atexit
 import logging
 import logging.config
 import os
+import signal
 import socket
 import ssl
 import sys
@@ -49,6 +49,7 @@ from ovirt_provider_config_common import keystone_port
 from ovirt_provider_config_common import octavia_port
 
 LOG_CONFIG_FILE = '/etc/ovirt-provider-ovn/logger.conf'
+STOP_SIGNALS = {signal.SIGTERM, signal.SIGINT}
 
 
 def setup_thread_excepthook():
@@ -117,36 +118,67 @@ def _log_rpm_version():
 
 
 def main():
+    block_stop_signals()
     _init_logging()
 
     ovirt_provider_config.load()
     auth.init()
 
-    server_keystone = HTTPServerIPv6(('', keystone_port()), TokenHandler)
-    _ssl_wrap(server_keystone)
-    Thread(target=server_keystone.serve_forever).start()
+    serve(_create_servers())
+    logging.shutdown()
 
-    server_neutron = HTTPServerIPv6(('', neturon_port()), NeutronHandler)
-    _ssl_wrap(server_neutron)
-    Thread(target=server_neutron.serve_forever).start()
 
-    servers = [server_keystone, server_neutron]
+def _create_servers():
+    servers = [
+        HTTPServerIPv6(('', keystone_port()), TokenHandler),
+        HTTPServerIPv6(('', neturon_port()), NeutronHandler),
+    ]
     if octavia_port():
-        server_octavia = HTTPServerIPv6(
-            ('', octavia_port()), LoadBalancerHandler
+        servers.append(
+            HTTPServerIPv6(('', octavia_port()), LoadBalancerHandler)
         )
-        _ssl_wrap(server_octavia)
-        Thread(target=server_octavia.serve_forever).start()
-        servers.append(server_octavia)
+    for server in servers:
+        _ssl_wrap(server)
+    return servers
 
-    def kill_handler(signal, frame):
-        logging.info('Shutting down http ...')
-        for server in servers:
-            server.shutdown()
-        logging.info('Http shut down successfully, exiting. Bye.')
-        logging.shutdown()
 
-    atexit.register(kill_handler)
+def block_stop_signals():
+    """
+    Block the stop signals in this thread and in all threads it starts later,
+    so that serve() receives them with sigwait(). A blocked signal is queued
+    also for PID 1 in a container, which ignores signals with the default
+    action; the no-op handler covers the time before they are blocked.
+    """
+    for signum in STOP_SIGNALS:
+        signal.signal(signum, _ignore_signal)
+    signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
+
+
+def _ignore_signal(signum, frame):
+    pass
+
+
+def serve(servers):
+    """
+    Serve until SIGTERM or SIGINT, then stop the servers and return. Call
+    block_stop_signals() first.
+    """
+    threads = [
+        Thread(target=server.serve_forever, name='http-{}'.format(index))
+        for index, server in enumerate(servers)
+    ]
+    for thread in threads:
+        thread.start()
+    signum = signal.sigwait(STOP_SIGNALS)
+    logging.info(
+        'Received %s, shutting down http ...', signal.Signals(signum).name
+    )
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+    for thread in threads:
+        thread.join()
+    logging.info('Http shut down successfully, exiting. Bye.')
 
 
 class HTTPServerIPv6(ThreadingMixIn, HTTPServer):
