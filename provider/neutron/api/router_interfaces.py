@@ -20,8 +20,10 @@ from __future__ import absolute_import
 
 import constants as ovnconst
 import neutron.ip as ip_utils
+import neutron.metadata as metadata
 import neutron.validation as validate
 from handlers.base_handler import BadRequestError
+from handlers.base_handler import ElementNotFoundError
 from neutron.mappers.routers import AddRouterInterfaceMapper
 from neutron.mappers.networks import NetworkMapper
 from neutron.mappers.routers import RemoveRouterInterfaceMapper
@@ -138,6 +140,8 @@ class RouterInterfacesApi(NeutronApiBase):
 
     def _update_routing_lsp_by_port(self, port_id, router_id):
         port = self.ovn_north.get_lsp(lsp_id=port_id)
+        if metadata.is_metadata_port(port):
+            raise ElementNotFoundError(f'Port {port_id} does not exist')
         if port.type == ovnconst.LSP_TYPE_ROUTER:
             raise BadRequestError(
                 'Can not add {port} to router. Port is already connected to a'

@@ -28,6 +28,7 @@ from neutron.api.security_groups import SecurityGroupsApi
 from neutron.api.floating_ips import FloatingIpsApi
 from neutron.api.extensions import ExtensionsApi
 from neutron.api.load_balancers import LoadBalancersApi
+from neutron.api.metadata import MetadataApi
 
 
 class NeutronApi(
@@ -41,6 +42,7 @@ class NeutronApi(
     FloatingIpsApi,
     ExtensionsApi,
     LoadBalancersApi,
+    MetadataApi,
 ):
     """
     The neutron API served by the provider. Each resource is

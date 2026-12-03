@@ -21,8 +21,10 @@ from __future__ import absolute_import
 import uuid
 import constants as ovnconst
 import neutron.ip as ip_utils
+import neutron.metadata as metadata
 import neutron.validation as validate
 from handlers.base_handler import ConflictError
+from handlers.base_handler import ElementNotFoundError
 from neutron.mappers.networks import NetworkMapper
 from neutron.mappers.ports import NetworkPort
 from neutron.mappers.ports import PortMapper
@@ -437,6 +439,8 @@ class PortsApi(NeutronApiBase):
 
     def delete_port(self, port_id):
         lsp = self.ovn_north.get_lsp(lsp_id=port_id)
+        if metadata.is_metadata_port(lsp):
+            raise ElementNotFoundError(f'Port {port_id} does not exist')
         validate.port_is_not_connected_to_router(lsp)
         self._validate_port_not_used_by_load_balancers(lsp)
         if self._is_floating_ip_port(lsp):
@@ -460,9 +464,10 @@ class PortsApi(NeutronApiBase):
         ).add(ovnconst.ROW_LSP_PORT_SECURITY, [])
 
     def _is_port_address_value_static(self, type):
-        return (
-            type == ovnconst.LSP_TYPE_ROUTER
-            or type == ovnconst.LSP_TYPE_LOCALNET
+        return type in (
+            ovnconst.LSP_TYPE_ROUTER,
+            ovnconst.LSP_TYPE_LOCALNET,
+            ovnconst.LSP_TYPE_LOCALPORT,
         )
 
     def _get_port_security_from_network(self, network_id):

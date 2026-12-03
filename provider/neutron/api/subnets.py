@@ -15,6 +15,16 @@
 # Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
 #
 # Refer to the README and COPYING files for full details of the license
+"""
+Subnets (OVN DHCP options).
+
+The OVN metadata service (docs/specs/metadata.md) follows the subnet:
+- add_subnet() creates the metadata port before the ports of the network
+  switch to dynamic addresses, so ovn-northd sees its static address before it
+  assigns theirs;
+- update_subnet() syncs it, as the gateway is part of the DHCP route to it;
+- delete_subnet() removes it.
+"""
 
 from __future__ import absolute_import
 
@@ -96,6 +106,7 @@ class SubnetsApi(NeutronApiBase):
 
         subnet = self.ovn_north.add_dhcp_options(cidr, external_ids)
         self.ovn_north.set_dhcp_options_options_column(subnet.uuid, options)
+        self.sync_metadata(network_id)
 
         for port in network.ports:
             if self._is_port_address_value_static(port.type):
@@ -190,6 +201,7 @@ class SubnetsApi(NeutronApiBase):
             ovnconst.ROW_DHCP_OPTIONS,
             {SubnetMapper.OVN_DHCP_SERVER_MAC: dhcp_server_mac()},
         ).execute()
+        self.sync_metadata(subnet.external_ids[SubnetMapper.OVN_NETWORK_ID])
 
         return self.get_subnet(subnet_id)
 
@@ -202,6 +214,7 @@ class SubnetsApi(NeutronApiBase):
         network_id = subnet.external_ids.get(SubnetMapper.OVN_NETWORK_ID)
         network = self.ovn_north.get_ls(ls_id=network_id)
         self.ovn_north.remove_dhcp_options(subnet_id)
+        self.sync_metadata(network_id)
         for port in network.ports:
             if self._is_port_address_value_static(port.type):
                 continue

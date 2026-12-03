@@ -21,6 +21,7 @@ from __future__ import absolute_import
 import unittest.mock as mock
 import constants as ovnconst
 from neutron.mappers.networks import Network
+import neutron.metadata as metadata
 from neutron.mappers.networks import NetworkMapper
 from neutron.mappers.subnets import SubnetMapper
 from neutron.neutron_api import NeutronApi
@@ -125,6 +126,7 @@ class TestNetworksApi(OvnNorthData):
             external_ids={
                 NetworkMapper.OVN_NETWORK_NAME: (network_row.name),
                 NetworkMapper.OVN_NETWORK_PORT_SECURITY: 'False',
+                metadata.OVN_METADATA_ENABLED: 'False',
             },
         )
 
@@ -174,6 +176,7 @@ class TestNetworksApi(OvnNorthData):
             external_ids={
                 NetworkMapper.OVN_NETWORK_NAME: (OvnNorthData.NETWORK_NAME12),
                 NetworkMapper.OVN_NETWORK_PORT_SECURITY: 'False',
+                metadata.OVN_METADATA_ENABLED: 'False',
             },
         )
         assert mock_lsp_add_command.call_count == 1

@@ -105,6 +105,19 @@ that port are also installed. +
 attached to *unless* the port itself overrides that attribute. +
 _default:_ `false`
 
+### Section [METADATA]
+The OVN side of the metadata service of ovirt-ovn-metadata-agent, which serves
+VM metadata at `169.254.169.254`. A network with `ovn_metadata_enabled` and an
+IPv4 subnet gets a metadata port (`ovnmeta-<network id>`, a `localport`) and a
+DHCP route to it. Networks with a physical network can not have it. See
+`docs/specs/metadata.md`; `ovn_metadata_sync.py` turns it on or off for
+existing networks.
+
+ovn-metadata-enabled-default:: The default value of `ovn_metadata_enabled` for
+created networks without a physical network. Networks created before this
+option existed have it off. +
+_default:_ `false`
+
 ### Section [DHCP]
 If subnets are defined, OVN will provide an internal DHCP server.
 See documentation of OVN Northbound Database for more details.
