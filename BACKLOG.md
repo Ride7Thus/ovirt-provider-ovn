@@ -1,59 +1,20 @@
 # Backlog
 
-## A failed request still commits its OVN transaction
+## admin_state_up=false is ignored on port create and update
 
-`POST /v2.0/ports` with a static IP that is already taken answers 400 "The
-ip X specified is already in use on network N" but still creates the port:
-an LSP with the name and no address stays on the network, is listed by
-`GET /v2.0/ports`, and the network can not be removed any more ("Unable to
-delete network N. Ports exist for the network") until the stray port is
-deleted. Found by the UI plugin's `make e2e-real` on 1.3.0.
+`PUT /v2.0/ports/<id>` with `admin_state_up: false` answers 200 but does not
+disable the port: `Logical_Switch_Port.enabled` stays as it was. Seen on the
+oVirt test stand (1.2.38 and 1.3.0 alike).
 
-It became easy to hit with the metadata service: the address of the
-metadata port is not in the API (the port is left out of `GET /ports`), so a
-client can not tell that it is taken, and every request for it leaves a
-stray port. Before, a client could avoid the error by checking the addresses
-of the listed ports.
+Cause: `PortsApi._update_port_values()` (`provider/neutron/api/ports.py`)
+adds the column with `.add(ROW_LSP_ENABLED, is_enabled, is_enabled)`; the
+third argument is the condition, so `False` is never written. `POST` goes
+through the same function.
 
-Cause:
-
-- `OvnTransactionManager.transaction()` (`provider/ovn_connection.py`)
-  calls `self._tx.commit()` in `finally`, so the transaction is committed
-  also when the `with` block raises.
-- `PortsApi.add_port()` (`provider/neutron/api/ports.py`) adds the LSP to the
-  transaction (`_create_port()`), and only then
-  `get_update_port_addr_command()` -> `_get_port_addesses_suffix()` ->
-  `validate.ip_available_in_network()` raises `RestDataError`. The commit in
-  `finally` writes the LSP anyway.
-- The same pattern in `update_port()`: a PUT with a taken IP answers 400 but
-  the other changes of the request (name, `admin_state_up`, `device_id`,
-  ...) are committed.
-- Every `with self.tx_manager.transaction()` block can do this when it
-  raises after adding commands: `floating_ips.py` (3), `load_balancers.py`
-  (4), `metadata.py` (1), `networks.py` (3), `ports.py` (3),
-  `router_gateways.py` (1), `security_groups.py` (2). Not checked one by one.
-
-Reproduce:
-
-1. A network with an IPv4 subnet and `ovn_metadata_enabled: true`; its
-   metadata port gets the first free host address after the gateway, e.g.
-   `.2` of a /24 with the gateway `.1`.
-2. `POST /v2.0/ports` with `fixed_ips: [{ip_address: <that address>}]`:
-   400.
-3. `GET /v2.0/ports?network_id=<network>`: a port without an address is
-   there. `DELETE /v2.0/networks/<network>`: 400 "Ports exist for the
-   network".
-
-To fix:
-
-- Commit only when the block finishes without an exception; on an exception
-  drop the transaction (do not commit, reset `self._tx`) and re-raise.
-- Mind nested use: the inner `with` reuses `self._tx`, commits it and resets
-  it at its own exit, so the outer block continues in a new transaction.
-  Keep one commit at the outermost exit, or make nesting an error.
-- Tests: `add_port` and `update_port` with a taken static IP leave no LSP and
-  no changed columns; a unit test of `transaction()` that an exception in the
-  block commits nothing.
+To fix: write the column when `is_enabled is not None`. Before that, check
+what oVirt Engine sends as `admin_state_up` (e.g. for unplugged vNICs): today
+`false` has no effect, after the fix it stops the traffic of the port, so
+the fix changes the behavior of existing setups.
 
 ## The provider ignores SIGTERM in a container
 
