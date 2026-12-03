@@ -352,8 +352,12 @@ class TestSubnetsApi(OvnNorthData):
             enable_dhcp=False,
             ip_version=4,
         ).get()
-        with pytest.raises(UnsupportedDataValueError):
+        with pytest.raises(UnsupportedDataValueError) as error:
             ovn_north.add_subnet(rest_data)
+        assert (
+            str(error.value)
+            == 'Setting enable_dhcp value to False is not supported'
+        )
 
     @mock.patch('ovsdbapp.schema.ovn_northbound.commands.LsGetCommand.execute')
     def test_subnet_add_invalid_network(

@@ -87,6 +87,7 @@ class SubnetMapper(Mapper):
 
     _optional_update_data = {
         REST_SUBNET_NAME,
+        Mapper.REST_DESCRIPTION,
         REST_SUBNET_ENABLE_DHCP,
         REST_SUBNET_DNS_NAMESERVERS,
         REST_SUBNET_ALLOCATION_POOLS,
@@ -115,6 +116,7 @@ class SubnetMapper(Mapper):
                 dns = dnses[0]
         else:
             dns = None
+        description = Mapper.description_from_rest(rest_data)
 
         if subnet_id:
             return func(
@@ -123,6 +125,7 @@ class SubnetMapper(Mapper):
                 name=name,
                 gateway=gateway,
                 dns=dns,
+                description=description,
             )
         else:
             return func(
@@ -134,6 +137,7 @@ class SubnetMapper(Mapper):
                 dns=dns,
                 ip_version=ip_version,
                 ipv6_address_mode=ipv6_address_mode,
+                description=description,
             )
 
     @staticmethod
@@ -178,6 +182,7 @@ class SubnetMapper(Mapper):
             SubnetMapper.REST_SUBNET_TAGS: [],
             SubnetMapper.REST_SUBNET_SERVICE_TYPES: [],
             SubnetMapper.REST_SUBNET_HOST_ROUTES: [],
+            Mapper.REST_DESCRIPTION: Mapper.description_to_rest(external_ids),
         }
         if SubnetMapper.OVN_NAME in external_ids:
             result[SubnetMapper.REST_SUBNET_NAME] = external_ids[

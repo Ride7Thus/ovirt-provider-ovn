@@ -20,6 +20,10 @@
 
 from __future__ import absolute_import
 
+from netaddr import AddrFormatError
+from netaddr import IPAddress
+from netaddr import IPNetwork
+
 import constants as ovnconst
 import neutron.ip as ip_utils
 from handlers.base_handler import ConflictError
@@ -82,6 +86,19 @@ def fixed_ips_require_stateful_dhcp(subnet, fixed_ips):
             'subnet is configured for automatic addresses'.format(
                 ip=subnet_ip_address, subnet_id=subnet.uuid
             )
+        )
+
+
+def ip_in_subnet(ip, subnet):
+    """As in neutron, an address given for a subnet must belong to it."""
+    try:
+        valid = IPAddress(ip) in IPNetwork(subnet.cidr)
+    except (AddrFormatError, ValueError, TypeError):
+        valid = False
+    if not valid:
+        raise RestDataError(
+            f'{ip} is not a valid IP address for subnet {subnet.uuid} '
+            f'({subnet.cidr})'
         )
 
 
@@ -182,13 +199,6 @@ def port_is_connected_to_router(lsp):
             'Port {port} is not connected to a router'.format(
                 port=str(lsp.uuid)
             )
-        )
-
-
-def router_has_no_ports(lr):
-    if lr.ports:
-        raise ConflictError(
-            'Router {router_id} still has ports'.format(router_id=lr.uuid)
         )
 
 

@@ -187,7 +187,9 @@ class FloatingIpsApi(NeutronApiBase):
         Validates that port_id can be associated with a floating IP on
         floatingip_network_id and returns where the NAT entry has to go.
         """
-        port = self.ovn_north.get_lsp(lsp_id=port_id)
+        port = self._wait_for_dynamic_address(
+            self.ovn_north.get_lsp(lsp_id=port_id)
+        )
         if (
             not self._is_port_ovirt_controlled(port)
             or self._is_floating_ip_port(port)

@@ -52,18 +52,20 @@ Nothing is installed on the host: no pip, no virtualenv. Everything runs in cont
   - `flake8 provider driver`
   - `PYTHONPATH=provider pylint --errors-only provider driver`
   - `PYTHONPATH=provider python automation/check_openapi.py`
-  - the unit tests
+  - the unit tests, including `provider/tests/test_openapi_contract.py`, which needs `jsonschema` and `pyyaml` (the `openapi` tox env runs it; without them it is skipped)
   
   CI runs them on el8, el9 and el10, plus the integration tests.
 - Unit test style for new logic: build the API with `object.__new__(NeutronApi)` and `MagicMock` `idl`/`ovn_north`/`tx_manager` (see `tests/test_router_gateway.py`, `tests/test_metadata.py`), and assert on the commands added to the transaction. A new test must fail without the change.
 - `ovsdbapp<3` is pinned for the tests (see `BACKLOG.md`).
+- OpenStack CLI compatibility: `provider/integration-tests/test_openstack_cli.py` (python-openstackclient and python-octaviaclient through the Keystone v2 catalog; `OS_CLIENT_CONFIG_FILE` points it at another cloud). A known difference from Neutron is marked `xfail(strict=True)` and listed in `BACKLOG.md`; refused by design, with a reason the CLI shows: subnets with `--no-dhcp` (a subnet is its OVN DHCP options) and pool algorithms other than `SOURCE_IP_PORT`. Locally it runs from a `python:3.12` container with the two clients and pytest, on the docker network of the OVN and provider containers, with the catalog host resolvable there (`[PROVIDER] provider-host`).
+- Terraform/OpenTofu compatibility: `provider/integration-tests/test_terraform.py` applies a configuration with every resource type through terraform-provider-openstack, changes all of them, reads them through data sources, imports them and destroys them; after every apply the plan must have no resource changes. It uses `TF_BINARY` or `tofu`/`terraform` from PATH (CI installs OpenTofu) and `OS_AUTH_URL`; without a binary it is skipped. Locally it runs from a `python:3.12` image with the `tofu` binary (from `ghcr.io/opentofu/opentofu:minimal`) and the provider in a `tofu providers mirror`, configured as a `filesystem_mirror` in `~/.tofurc`. Member `weight` is 0 or 1 by design.
 - Live checks: OVN central containers with the provider running from the tree; NB/SB state checked with `ovn-nbctl`/`ovn-sbctl`. Clean up test networks afterwards.
 
 ## Conventions
 
 - Code, comments, docs, commit messages and PR descriptions are in English.
 - Do not add `#` comments. A file that needs explanation gets it in its header (module docstring); functions get docstrings. Functional directives (`# pylint: disable=...`, `# noqa`) stay. Check `git diff origin/master -U0 | grep '^+.*#'` before a PR.
-- A change to the API updates its contract in `docs/openapi/` (`check_openapi.py` compares paths and methods with the served routes). A new option goes into `README.adoc` and the sample `provider/ovirt-provider-ovn.conf`. A new feature gets a spec in `docs/specs/`. Problems found but not fixed go into `BACKLOG.md`.
+- A change to the API updates its contract in `docs/openapi/`: `check_openapi.py` compares paths and methods with the served routes, and `test_openapi_contract.py` validates the mappers' responses, the accepted request attributes and the error bodies against the schemas. A new response field or request attribute gets a case there. A new option goes into `README.adoc` and the sample `provider/ovirt-provider-ovn.conf`. A new feature gets a spec in `docs/specs/`. Problems found but not fixed go into `BACKLOG.md`.
 - Defaults must not change the behavior of existing installations after an update. New behavior is opt-in (e.g. `ovirt-admin-role-scope=system`, networks without `ovn_metadata_enabled` are off).
 - Commits: imperative subject; the body explains why and how the change was verified. Attribution trailers as configured.
 

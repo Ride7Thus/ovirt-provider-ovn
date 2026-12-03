@@ -43,10 +43,19 @@ class NetworkMapper(Mapper):
     REST_PROVIDER_SEGMENTATION_ID = 'provider:segmentation_id'
     REST_PORT_SECURITY_ENABLED = 'port_security_enabled'
     REST_OVN_METADATA_ENABLED = 'ovn_metadata_enabled'
+    REST_SEGMENTS = 'segments'
+    REST_ROUTER_EXTERNAL = 'router:external'
+    REST_ADMIN_STATE_UP = 'admin_state_up'
+    PROVIDER_ATTRIBUTES = (
+        REST_PROVIDER_NETWORK_TYPE,
+        REST_PROVIDER_PHYSICAL_NETWORK,
+        REST_PROVIDER_SEGMENTATION_ID,
+    )
 
     OVN_MTU = 'mtu'
     OVN_NETWORK_NAME = 'ovirt_network_name'
     OVN_NETWORK_PORT_SECURITY = 'ovirt_port_security'
+    OVN_ROUTER_EXTERNAL = 'ovirt_router_external'
     NETWORK_TYPE_FLAT = 'flat'
     NETWORK_TYPE_VLAN = 'vlan'
 
@@ -56,7 +65,48 @@ class NetworkMapper(Mapper):
     NETWORK_STATUS_ACTIVE = 'ACTIVE'
 
     @staticmethod
+    def with_segments_flattened(rest_data):
+        """
+        The request with a single segment of the multiprovider extension
+        (segments: [{provider:...}], as Terraform sends it) turned into the
+        provider:* attributes. A segmentation id of 0 or null means none.
+        """
+        segments = rest_data.get(NetworkMapper.REST_SEGMENTS)
+        if segments is None:
+            return rest_data
+        if not isinstance(segments, list) or len(segments) != 1:
+            raise PhysicalNetworkProviderDataError(
+                'segments must list exactly one segment, the provider '
+                'supports one physical network per network'
+            )
+        [segment] = segments
+        if not isinstance(segment, dict):
+            raise PhysicalNetworkProviderDataError('a segment is an object')
+        if any(key in rest_data for key in NetworkMapper.PROVIDER_ATTRIBUTES):
+            raise PhysicalNetworkProviderDataError(
+                'segments can not be used together with provider:* '
+                'attributes'
+            )
+        flattened = {
+            key: value
+            for key, value in rest_data.items()
+            if key != NetworkMapper.REST_SEGMENTS
+        }
+        for key in NetworkMapper.PROVIDER_ATTRIBUTES:
+            value = segment.get(key)
+            if value is None or (
+                key == NetworkMapper.REST_PROVIDER_SEGMENTATION_ID
+                and value == 0
+            ):
+                continue
+            flattened[key] = value
+        return flattened
+
+    @staticmethod
     def rest2row(wrapped_self, func, rest_network_data, network_id):
+        rest_network_data = NetworkMapper.with_segments_flattened(
+            rest_network_data
+        )
         network_name = rest_network_data.get(NetworkMapper.REST_NETWORK_NAME)
         provider_physical_network = rest_network_data.get(
             NetworkMapper.REST_PROVIDER_PHYSICAL_NETWORK
@@ -64,6 +114,8 @@ class NetworkMapper(Mapper):
         provider_segmentation_id = rest_network_data.get(
             NetworkMapper.REST_PROVIDER_SEGMENTATION_ID
         )
+        if provider_segmentation_id is not None:
+            provider_segmentation_id = int(provider_segmentation_id)
         mtu = rest_network_data.get(NetworkMapper.REST_MTU)
         port_security = rest_network_data.get(
             NetworkMapper.REST_PORT_SECURITY_ENABLED
@@ -71,6 +123,8 @@ class NetworkMapper(Mapper):
         ovn_metadata = rest_network_data.get(
             NetworkMapper.REST_OVN_METADATA_ENABLED
         )
+        description = Mapper.description_from_rest(rest_network_data)
+        external = rest_network_data.get(NetworkMapper.REST_ROUTER_EXTERNAL)
         if network_id:
             return func(
                 wrapped_self,
@@ -81,6 +135,8 @@ class NetworkMapper(Mapper):
                 mtu=mtu,
                 port_security_enabled=port_security,
                 ovn_metadata_enabled=ovn_metadata,
+                description=description,
+                external=external,
             )
         return func(
             wrapped_self,
@@ -90,6 +146,8 @@ class NetworkMapper(Mapper):
             mtu=mtu,
             port_security_enabled=port_security,
             ovn_metadata_enabled=ovn_metadata,
+            description=description,
+            external=external,
         )
 
     @staticmethod
@@ -103,6 +161,14 @@ class NetworkMapper(Mapper):
             NetworkMapper.REST_NETWORK_NAME: network_name or ls.name,
             NetworkMapper.REST_TENANT_ID: tenant_id(),
             NetworkMapper.REST_STATUS: NetworkMapper.NETWORK_STATUS_ACTIVE,
+            NetworkMapper.REST_ADMIN_STATE_UP: True,
+            NetworkMapper.REST_ROUTER_EXTERNAL: Mapper._str2bool(
+                str(
+                    ls.external_ids.get(
+                        NetworkMapper.OVN_ROUTER_EXTERNAL, False
+                    )
+                )
+            ),
             NetworkMapper.REST_PORT_SECURITY_ENABLED: Mapper._str2bool(
                 str(
                     ls.external_ids.get(
@@ -112,6 +178,9 @@ class NetworkMapper(Mapper):
             ),
             NetworkMapper.REST_OVN_METADATA_ENABLED: Mapper._str2bool(
                 str(ls.external_ids.get(metadata.OVN_METADATA_ENABLED, False))
+            ),
+            Mapper.REST_DESCRIPTION: Mapper.description_to_rest(
+                ls.external_ids
             ),
         }
         result[NetworkMapper.REST_MTU] = int(
@@ -153,12 +222,26 @@ class NetworkMapper(Mapper):
 
     @staticmethod
     def _validate_rest_input(rest_data, check_name=True):
+        rest_data = NetworkMapper.with_segments_flattened(rest_data)
         if check_name and NetworkMapper.REST_NETWORK_NAME not in rest_data:
             raise NetworkNameRequiredDataError()
         Mapper._boolean_or_exception(
             NetworkMapper.REST_PORT_SECURITY_ENABLED,
             rest_data.get(NetworkMapper.REST_PORT_SECURITY_ENABLED, False),
         )
+        Mapper._boolean_or_exception(
+            NetworkMapper.REST_ROUTER_EXTERNAL,
+            rest_data.get(NetworkMapper.REST_ROUTER_EXTERNAL, False),
+        )
+        admin_state_up = rest_data.get(NetworkMapper.REST_ADMIN_STATE_UP, True)
+        Mapper._boolean_or_exception(
+            NetworkMapper.REST_ADMIN_STATE_UP, admin_state_up
+        )
+        if not admin_state_up:
+            raise RestDataError(
+                'admin_state_up false is not supported for networks: an '
+                'OVN logical switch can not be disabled'
+            )
         Mapper._boolean_or_exception(
             NetworkMapper.REST_OVN_METADATA_ENABLED,
             rest_data.get(NetworkMapper.REST_OVN_METADATA_ENABLED, False),
@@ -204,11 +287,29 @@ class NetworkMapper(Mapper):
                     'provider:physical_network is mandatory for network type '
                     'vlan'
                 )
+            NetworkMapper._validate_vlan_id(
+                rest_data[NetworkMapper.REST_PROVIDER_SEGMENTATION_ID]
+            )
         else:
             raise PhysicalNetworkProviderDataError(
                 'provider:network_type [{}] is not supported'.format(
                     network_type
                 )
+            )
+
+    @staticmethod
+    def _validate_vlan_id(vlan):
+        """
+        A VLAN id from 1 to 4094, as an integer or, as the OpenStack CLI
+        sends it, a string of one.
+        """
+        valid = (isinstance(vlan, int) and not isinstance(vlan, bool)) or (
+            isinstance(vlan, str) and vlan.strip().isdigit()
+        )
+        if not valid or not 1 <= int(vlan) <= 4094:
+            raise PhysicalNetworkProviderDataError(
+                'provider:segmentation_id must be a VLAN id from 1 to 4094, '
+                'not {!r}'.format(vlan)
             )
 
     @staticmethod

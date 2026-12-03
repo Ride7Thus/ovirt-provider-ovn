@@ -107,8 +107,20 @@ jobs:
         run: |
           sudo apt update
           sudo apt install podman tox
+      - name: Install OpenTofu
+        uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_wrapper: false
+      - name: Point the Terraform compatibility tests at OpenTofu
+        run: echo "TF_BINARY=$(command -v tofu)" >> "$GITHUB_ENV"
       - name: Run integration tests
-        run: sudo -E ./automation/create_it_env.sh
+        run: >-
+          sudo env
+          RUN_INTEG_TESTS="$RUN_INTEG_TESTS"
+          IMAGE_TAG="$IMAGE_TAG"
+          TF_BINARY="$TF_BINARY"
+          EXPORT_DIR="${EXPORT_DIR:-exported-artifacts}"
+          ./automation/create_it_env.sh
       - uses: actions/upload-artifact@v7
         if: ${{ failure() }}
         with:

@@ -237,10 +237,12 @@ components:
           maxItems: 0
         type:
           type: string
-          enum: [network, identity, compute]
+          enum: [network, identity, compute, load-balancer]
+          description: load-balancer only when `[PROVIDER] octavia-port` is
+            not 0.
         name:
           type: string
-          enum: [neutron, keystone, nova]
+          enum: [neutron, keystone, nova, octavia]
 
     Access:
       type: object

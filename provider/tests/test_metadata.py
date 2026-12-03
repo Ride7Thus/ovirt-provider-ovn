@@ -495,7 +495,9 @@ class TestPortsApi(object):
         api = make_api(network(), None)
         api.ovn_north.get_lsp.return_value = meta_port('10.0.0.2')
         with pytest.raises(ElementNotFoundError):
-            api._update_routing_lsp_by_port(META_NAME, 'router-id')
+            api._update_routing_lsp_by_port(
+                META_NAME, 'router-id', mock.Mock()
+            )
 
     def test_add_subnet_syncs_before_the_ports_get_addresses(self):
         port = vm_port('vm1', '10.0.0.2')
@@ -509,7 +511,7 @@ class TestPortsApi(object):
         api.ovn_north.add_dhcp_options.return_value = new_subnet
         order = mock.Mock()
         api.sync_metadata = order.sync_metadata
-        api.get_update_port_addr_command = order.update_port_addr
+        api._attach_port_to_subnet = order.update_port_addr
         api.get_subnet = mock.Mock(return_value=new_subnet)
         with mock.patch('neutron.api.subnets.SubnetMapper.row2rest'):
             api.add_subnet(

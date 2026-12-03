@@ -44,6 +44,32 @@ class Mapper(object, metaclass=abc.ABCMeta):
 
     REST_TENANT_ID = 'tenant_id'
     REST_PROJECT_ID = 'project_id'
+    REST_DESCRIPTION = 'description'
+    OVN_DESCRIPTION = 'ovirt_description'
+    MAX_DESCRIPTION_LEN = 255
+
+    @staticmethod
+    def description_from_rest(rest_data):
+        """
+        The description of a request, None when it has none. As in Neutron,
+        a string of at most MAX_DESCRIPTION_LEN characters.
+        """
+        description = rest_data.get(Mapper.REST_DESCRIPTION)
+        if description is None:
+            return None
+        if not isinstance(description, str):
+            raise RestDataError('description must be a string')
+        if len(description) > Mapper.MAX_DESCRIPTION_LEN:
+            raise RestDataError(
+                'description must not be longer than {} characters'.format(
+                    Mapper.MAX_DESCRIPTION_LEN
+                )
+            )
+        return description
+
+    @staticmethod
+    def description_to_rest(external_ids):
+        return external_ids.get(Mapper.OVN_DESCRIPTION, '')
 
     @classmethod
     def map_from_rest(cls, f):
@@ -169,9 +195,9 @@ class UnsupportedDataValueError(RestDataError):
         self._supported_values = supported_values
 
     def __str__(self):
-        return (
-            self.message.format(key=self._key, value=self._value)
-            + self.extra_msg.format(allowed_values=self._supported_values)
-            if self._supported_values
-            else ""
-        )
+        message = self.message.format(key=self._key, value=self._value)
+        if self._supported_values:
+            message += self.extra_msg.format(
+                allowed_values=self._supported_values
+            )
+        return message

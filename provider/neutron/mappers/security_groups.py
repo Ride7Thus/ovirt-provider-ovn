@@ -24,7 +24,9 @@ from netaddr import AddrFormatError
 from netaddr import IPNetwork
 from netaddr import __version__ as netaddr_version
 import neutron.constants as neutron_constants
+import neutron.default_security_group as default_security_group
 from handlers.base_handler import BadRequestError
+from handlers.base_handler import ConflictError
 from neutron.mappers.base import Mapper
 from neutron.mappers.base import RestDataError
 from neutron.mappers.base import UUID_LENGTH
@@ -129,7 +131,7 @@ class SecurityGroupMapper(Mapper):
         REST_SEC_GROUP_DESC: OVN_SECURITY_GROUP_DESCRIPTION,
     }
 
-    DEFAULT_PG_NAME = 'Default'
+    DEFAULT_PG_NAME = default_security_group.DEFAULT_PG_NAME
     DROP_ALL_IP_PG_NAME = 'DropAll'
     WHITE_LIST_GROUP_NAMES = [DEFAULT_PG_NAME, DROP_ALL_IP_PG_NAME]
 
@@ -204,6 +206,13 @@ class SecurityGroupMapper(Mapper):
                 ),
             )
 
+    is_default_group_name = staticmethod(
+        default_security_group.is_default_group_name
+    )
+    default_group_alias = staticmethod(
+        default_security_group.default_group_alias
+    )
+
     @classmethod
     def validate_add_rest_input(cls, rest_data):
         cls.validate_keys(
@@ -211,6 +220,7 @@ class SecurityGroupMapper(Mapper):
             cls._mandatory_add_data,
             cls._optional_add_data,
         )
+        cls._validate_name_not_reserved(rest_data)
 
     @classmethod
     def validate_update_rest_input(cls, rest_data):
@@ -219,6 +229,16 @@ class SecurityGroupMapper(Mapper):
             cls._mandatory_update_data,
             cls._optional_update_data,
         )
+        cls._validate_name_not_reserved(rest_data)
+
+    @classmethod
+    def _validate_name_not_reserved(cls, rest_data):
+        name = rest_data.get(cls.REST_SEC_GROUP_NAME)
+        if cls.is_default_group_name(name):
+            raise ConflictError(
+                'The name {!r} is reserved for the default security '
+                'group'.format(name)
+            )
 
 
 class SecurityGroupRuleMapper(Mapper):

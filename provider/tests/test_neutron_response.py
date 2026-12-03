@@ -387,6 +387,7 @@ class TestNeutronResponse(object):
             '172.24.4.6',
             None,
             enable_snat=False,
+            description=None,
         )
 
     def test_get_extensions(self):

@@ -55,6 +55,46 @@ class OvnTransactionManager(OvnNbApiIdlImpl):
 
 ```
 
+### Failed requests and nested blocks (1.3.1)
+
+The implementation in `provider/ovn_connection.py` commits only when the
+outermost `transaction()` block finishes without an exception. An exception
+in any block drops the transaction and is re-raised. OVSDB sees the commands
+only on commit, so a request that fails after it added commands changes
+nothing; before, the commit was in `finally` and, e.g., a `POST /ports` with a
+taken address left a port without an address behind. Nested blocks reuse the
+outer transaction and do not commit it themselves; if a nested block fails and
+the outer one swallows the exception, the outer block raises instead of
+committing a partial transaction.
+
+### Routers (1.3.1)
+
+Router interfaces and external gateways are written in the request
+transaction too. Before, `add_router_interface()` committed the switch
+port, its link to the router, the subnet's gateway router and the router port
+one at a time, so other requests saw a switch port pointing to a router port
+that did not exist yet (`GET /ports` answered 500), and a failure left part of
+the interface behind.
+
+- `add_router_interface()`, `delete_router_interface()`, `update_router()`
+  and `delete_router()` each write in one transaction: switch and router
+  ports, gateway chassis, the router's columns, static routes, the gateway
+  key, the subnet's gateway router and `exclude_ips`.
+- `add_router()` uses two: the router itself, with its description and SNAT
+  flag, and then its gateway and routes, which need the router's uuid. If
+  the second fails, the router is deleted.
+- Rows created in the transaction are referenced by name: the switch port's
+  name is generated before the commit and the router port's name is derived
+  from it. A new gateway port is bound to the configured gateway chassis
+  without looking it up, as it is not in the IDL cache yet.
+- `exclude_ips` is changed by `ExcludeIpsCommand`, which computes the value
+  from the row the transaction sees: moving a gateway to another address of
+  the same network releases the old address and reserves the new one in one
+  transaction.
+- SNAT and the load balancers are computed from the committed topology, so
+  they are synced after the commit, in their own transactions; both syncs
+  are idempotent.
+
 Then, the client would use it as shown below (example to create a network):
 ```python
 @NetworkMapper.validate_add

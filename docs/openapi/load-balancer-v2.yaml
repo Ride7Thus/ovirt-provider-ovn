@@ -2917,9 +2917,23 @@ components:
                       const: self
     Error:
       type: object
+      description: Octavia's error fields, which the Octavia clients show, and
+        the error object of the other APIs of the provider, with the same text.
       required:
+      - faultcode
+      - faultstring
+      - debuginfo
       - error
       properties:
+        faultcode:
+          type: string
+          enum: [Client, Server]
+          description: Server for 5xx, Client otherwise.
+        faultstring:
+          type: string
+          description: What went wrong.
+        debuginfo:
+          type: 'null'
         error:
           type: object
           required:

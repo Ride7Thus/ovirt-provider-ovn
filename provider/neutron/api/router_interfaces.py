@@ -52,7 +52,7 @@ class RouterInterfacesApi(NeutronApiBase):
     def _get_subnet_gateway_router_id(self, subnet):
         return subnet.external_ids.get(SubnetMapper.OVN_GATEWAY_ROUTER_ID)
 
-    def _set_subnet_gateway_router(self, subnet_id, router_id):
+    def _set_subnet_gateway_router(self, subnet_id, router_id, transaction):
         self.ovn_north.db_set(
             ovnconst.TABLE_DHCP_Options,
             subnet_id,
@@ -60,14 +60,16 @@ class RouterInterfacesApi(NeutronApiBase):
                 ovnconst.ROW_DHCP_EXTERNAL_IDS,
                 {SubnetMapper.OVN_GATEWAY_ROUTER_ID: router_id},
             ),
+            transaction=transaction,
         )
 
-    def _clear_subnet_gateway_router(self, subnet_id):
+    def _clear_subnet_gateway_router(self, subnet_id, transaction):
         self.ovn_north.remove_key_from_column(
             ovnconst.TABLE_DHCP_Options,
             subnet_id,
             ovnconst.ROW_DHCP_EXTERNAL_IDS,
             SubnetMapper.OVN_GATEWAY_ROUTER_ID,
+            transaction=transaction,
         )
 
     def _validate_create_routing_lsp_by_subnet(
@@ -102,7 +104,7 @@ class RouterInterfacesApi(NeutronApiBase):
             [lrp[ovnconst.ROW_LRP_NETWORKS] for lrp in router_ports], []
         )
 
-    def _create_routing_lsp_by_subnet(self, subnet_id, router_id):
+    def _create_routing_lsp_by_subnet(self, subnet_id, router_id, transaction):
         subnet = self.ovn_north.get_dhcp(dhcp_id=subnet_id)
         network_id = subnet.external_ids.get(SubnetMapper.OVN_NETWORK_ID)
         self._validate_create_routing_lsp_by_subnet(
@@ -112,16 +114,18 @@ class RouterInterfacesApi(NeutronApiBase):
         lsp_id = self._create_port(
             ovnconst.ROUTER_SWITCH_PORT_NAME,
             network_id,
+            transaction=transaction,
         )
         lrp_name = self._create_router_port_name(lsp_id)
         self._connect_port_to_router(
             lsp_id,
             lrp_name,
             router_id,
+            transaction,
             name=ovnconst.ROUTER_SWITCH_PORT_NAME,
             is_enabled=True,
         )
-        self._set_subnet_gateway_router(subnet_id, router_id)
+        self._set_subnet_gateway_router(subnet_id, router_id, transaction)
         return (
             str(lsp_id),
             lrp_name,
@@ -139,8 +143,10 @@ class RouterInterfacesApi(NeutronApiBase):
                 ' {subnet}'.format(subnet=subnet_id)
             )
 
-    def _update_routing_lsp_by_port(self, port_id, router_id):
-        port = self.ovn_north.get_lsp(lsp_id=port_id)
+    def _update_routing_lsp_by_port(self, port_id, router_id, transaction):
+        port = self._wait_for_dynamic_address(
+            self.ovn_north.get_lsp(lsp_id=port_id)
+        )
         if metadata.is_metadata_port(port):
             raise ElementNotFoundError(f'Port {port_id} does not exist')
         if port.type == ovnconst.LSP_TYPE_ROUTER:
@@ -155,7 +161,12 @@ class RouterInterfacesApi(NeutronApiBase):
         lrp_name = self._create_router_port_name(port.name)
         mac = ip_utils.get_port_mac(port)
         self._connect_port_to_router(
-            port.uuid, lrp_name, router_id, is_enabled=True
+            port.uuid,
+            lrp_name,
+            router_id,
+            transaction,
+            is_enabled=True,
+            existing_port=True,
         )
         return (
             port_id,
@@ -177,24 +188,32 @@ class RouterInterfacesApi(NeutronApiBase):
     @AddRouterInterfaceMapper.map_from_rest
     @AddRouterInterfaceMapper.map_to_rest
     def add_router_interface(self, router_id, subnet_id=None, port_id=None):
+        """
+        Attach a subnet or a port to a router. The switch port, its link to
+        the router, the subnet's gateway router and the router port are
+        written in one transaction; SNAT and the load balancers, which are
+        computed from the committed topology, are synced after it.
+        """
         self._validate_router_exists(router_id)
-        port_id, lrp_name, lrp_ip, network_id, mac = (
-            self._create_routing_lsp_by_subnet(subnet_id, router_id)
-            if subnet_id
-            else self._update_routing_lsp_by_port(port_id, router_id)
-        )
-        subnet = (
-            self.ovn_north.get_dhcp(dhcp_id=subnet_id)
-            if subnet_id
-            else self.ovn_north.get_dhcp(ls_id=network_id)
-        )
-        self.ovn_north.add_lrp(
-            router_id,
-            lrp_name,
-            mac=mac,
-            lrp_ip=lrp_ip,
-            ipv6_ra_configs=self._get_ra_configs(subnet),
-        )
+        with self.tx_manager.transaction() as tx:
+            port_id, lrp_name, lrp_ip, network_id, mac = (
+                self._create_routing_lsp_by_subnet(subnet_id, router_id, tx)
+                if subnet_id
+                else self._update_routing_lsp_by_port(port_id, router_id, tx)
+            )
+            subnet = (
+                self.ovn_north.get_dhcp(dhcp_id=subnet_id)
+                if subnet_id
+                else self.ovn_north.get_dhcp(ls_id=network_id)
+            )
+            self.ovn_north.add_lrp(
+                router_id,
+                lrp_name,
+                mac=mac,
+                lrp_ip=lrp_ip,
+                ipv6_ra_configs=self._get_ra_configs(subnet),
+                transaction=tx,
+            )
         self._sync_router_snat(router_id)
         self._resync_load_balancers()
 
@@ -243,24 +262,29 @@ class RouterInterfacesApi(NeutronApiBase):
     @RemoveRouterInterfaceMapper.map_from_rest
     @RemoveRouterInterfaceMapper.map_to_rest
     def delete_router_interface(self, router_id, subnet_id=None, port_id=None):
-        if subnet_id and port_id:
-            result = self._delete_router_interface_by_subnet_and_port(
-                router_id, subnet_id, port_id
-            )
-        elif subnet_id:
-            result = self._delete_router_interface_by_subnet(
-                router_id, subnet_id
-            )
-        else:
-            result = self._delete_router_interface_by_port(
-                router_id, port_id, sync_snat=False
-            )
+        """
+        Detach a subnet or a port from a router in one transaction; SNAT
+        and the load balancers are synced after it.
+        """
+        with self.tx_manager.transaction() as tx:
+            if subnet_id and port_id:
+                result = self._delete_router_interface_by_subnet_and_port(
+                    router_id, subnet_id, port_id, tx
+                )
+            elif subnet_id:
+                result = self._delete_router_interface_by_subnet(
+                    router_id, subnet_id, tx
+                )
+            else:
+                result = self._delete_router_interface_by_port(
+                    router_id, port_id, tx
+                )
         self._sync_router_snat(router_id)
         self._resync_load_balancers()
         return result
 
     def _delete_router_interface_by_port(
-        self, router_id, port_id, sync_snat=True
+        self, router_id, port_id, transaction
     ):
         lsp = self.ovn_north.get_lsp(lsp_name=port_id)
         validate.port_is_connected_to_router(lsp)
@@ -279,15 +303,13 @@ class RouterInterfacesApi(NeutronApiBase):
             and self._is_subnet_on_router(router_id, subnet_id)
             and lrp_ip == ip_utils.get_subnet_gateway(subnet)
         )
-        self._delete_router_interface(router_id, port_id, lrp, lr)
+        self._delete_router_interface(router_id, port_id, lrp, lr, transaction)
         if is_subnet_gateway:
-            self._clear_subnet_gateway_router(str(subnet.uuid))
+            self._clear_subnet_gateway_router(str(subnet.uuid), transaction)
 
         lr_gw_port = lr.external_ids.get(RouterMapper.OVN_ROUTER_GATEWAY_PORT)
         if port_id == lr_gw_port:
-            self._remove_lr_gw_port(lr, ls_id, lrp_ip)
-        if sync_snat:
-            self._sync_router_snat(router_id)
+            self._remove_lr_gw_port(lr, ls_id, lrp_ip, transaction)
         return RouterInterface(
             id=router_id,
             ls_id=ls_id,
@@ -304,27 +326,31 @@ class RouterInterfacesApi(NeutronApiBase):
                 return True
         return False
 
-    def _delete_router_interface(self, router_id, port_id, lrp, lr):
+    def _delete_router_interface(self, router_id, port_id, lrp, lr, tx):
         if lrp not in lr.ports:
             raise BadRequestError(
                 'Port {port} is not connected to router {router}'.format(
                     port=port_id, router=router_id
                 )
             )
-        self.ovn_north.remove_lrp(lrp.uuid)
-        self.ovn_north.remove_lsp(port_id)
+        self.ovn_north.remove_lrp(lrp.uuid, transaction=tx)
+        self.ovn_north.remove_lsp(port_id, transaction=tx)
 
     def _delete_router_interface_by_subnet_and_port(
-        self, router_id, subnet_id, port_id
+        self, router_id, subnet_id, port_id, transaction
     ):
         subnet = self.ovn_north.get_dhcp(dhcp_id=subnet_id)
         network_id = subnet.external_ids[SubnetMapper.OVN_NETWORK_ID]
         network = self.ovn_north.get_ls(ls_id=network_id)
         lsp = self.ovn_north.get_lsp(lsp_id=port_id)
         validate.port_does_not_belong_to_subnet(lsp, network, subnet_id)
-        return self._delete_router_interface_by_port(router_id, port_id)
+        return self._delete_router_interface_by_port(
+            router_id, port_id, transaction
+        )
 
-    def _delete_router_interface_by_subnet(self, router_id, subnet_id):
+    def _delete_router_interface_by_subnet(
+        self, router_id, subnet_id, transaction
+    ):
         lr = self.ovn_north.get_lr(lr_id=router_id)
         subnet = self.ovn_north.get_dhcp(dhcp_id=subnet_id)
         network_id = subnet.external_ids[SubnetMapper.OVN_NETWORK_ID]
@@ -348,17 +374,18 @@ class RouterInterfacesApi(NeutronApiBase):
             if lsp in network.ports:
                 deleted_lsp_id = lsp_id
                 self._delete_router_interface(
-                    router_id, lsp_id, lrp=lrp, lr=lr
+                    router_id, lsp_id, lrp, lr, transaction
                 )
                 if lsp_id == lr_gw_port:
                     self._remove_lr_gw_port(
                         lr,
                         network_id,
                         ip_utils.get_ip_from_cidr(lrp.networks[0]),
+                        transaction,
                     )
         subnet_gw_router_id = self._get_subnet_gateway_router_id(subnet)
         if subnet_gw_router_id == router_id:
-            self._clear_subnet_gateway_router(str(subnet.uuid))
+            self._clear_subnet_gateway_router(str(subnet.uuid), transaction)
 
         if not deleted_lsp_id:
             raise BadRequestError(

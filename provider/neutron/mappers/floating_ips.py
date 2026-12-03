@@ -134,9 +134,7 @@ class FloatingipMapper(Mapper):
                 for key in FloatingipMapper.PORT_DETAILS_KEYS
             }
             port_details[FloatingipMapper.REST_FLOATINGIP_STATUS] = (
-                FloatingipMapper.STATUS_ACTIVE
-                if port_rest_data.get(PortMapper.REST_PORT_ADMIN_STATE_UP)
-                else FloatingipMapper.STATUS_DOWN
+                port_rest_data[PortMapper.REST_PORT_STATUS]
             )
 
         external_ids = floatingip.external_ids
