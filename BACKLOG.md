@@ -1,5 +1,34 @@
 # Backlog
 
+## The provider ignores SIGTERM in a container
+
+`podman stop` (and `systemctl stop` of a podman unit) waits the full 10 s
+timeout and then kills the provider with SIGKILL. Seen on the oVirt test
+stand with the image of the root `Dockerfile`.
+
+Cause, in `provider/ovirt_provider_ovn.py` `main()`:
+
+- In the container the provider runs as PID 1. The kernel does not apply
+  the default action of a signal to PID 1, and Python installs no SIGTERM
+  handler, so SIGTERM is ignored. On a host under systemd the process is not
+  PID 1 and the default action kills it, which is why the RPM service stops.
+- `kill_handler(signal, frame)` is only registered with `atexit`, which
+  calls it without arguments: a `TypeError` at exit, and it never runs on a
+  signal.
+- `main()` returns right after starting the servers; the `serve_forever`
+  threads are not daemons and keep the process alive, so there is no main
+  thread left to stop them.
+
+To fix:
+
+- Install a SIGTERM (and SIGINT) handler with `signal.signal()` that shuts
+  the HTTP servers down and closes the OVN connection, and keep the main
+  thread waiting for it (e.g. `threading.Event`), instead of `atexit`.
+- Optionally `--init`/`tini` in the container as a safety net; the handler
+  is still needed for a clean shutdown.
+- Test: `podman stop` returns within a second and the log shows the
+  shutdown messages.
+
 ## Unit tests fail with ovsdbapp 3.x
 
 `tox -e coverage` pins `ovsdbapp<3` (see `tox.ini`). The reason: ovsdbapp
