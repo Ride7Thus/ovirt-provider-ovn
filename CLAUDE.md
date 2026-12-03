@@ -8,6 +8,15 @@ This repository is a fork of oVirt's; `README.adoc` documents the
 configuration, `docs/specs/` the designs, `docs/openapi/` the API contracts,
 `BACKLOG.md` the known open work.
 
+The functionality added since 1.2.37 is independent volunteer work of the
+ovirt-provider-ovn contributors, not of Red Hat or the oVirt project (see
+"About this fork" in `README.adoc`). Copyright headers:
+- a new file: `# Copyright <year> the ovirt-provider-ovn contributors`;
+- a change to a file with a Red Hat notice: keep that line and add
+  `# Copyright <year> the ovirt-provider-ovn contributors` after it, once.
+
+Never put Red Hat in the header of a new file.
+
 ## Layout
 
 | Path | What |
