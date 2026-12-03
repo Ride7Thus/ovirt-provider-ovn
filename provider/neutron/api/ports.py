@@ -98,6 +98,7 @@ class PortsApi(NeutronApiBase):
         binding_host=None,
         port_security=None,
         security_groups=None,
+        description=None,
     ):
         with self.tx_manager.transaction() as tx:
             port_id = self._create_port(name, network_id, transaction=tx)
@@ -109,6 +110,7 @@ class PortsApi(NeutronApiBase):
                 device_owner,
                 binding_host,
                 transaction=tx,
+                description=description or None,
             )
             mac = mac or ip_utils.random_unique_mac(
                 self.ovn_north.list_lsp(), self.ovn_north.list_lrp()
@@ -159,6 +161,7 @@ class PortsApi(NeutronApiBase):
         binding_host=None,
         port_security=None,
         security_groups=None,
+        description=None,
     ):
         port = self.ovn_north.get_lsp(ovirt_lsp_id=port_id)
         network_id = self._get_validated_port_network_id(port, network_id)
@@ -180,6 +183,7 @@ class PortsApi(NeutronApiBase):
                 device_owner,
                 binding_host,
                 transaction=tx,
+                description=description,
             )
             # Rewriting the addresses without fixed_ips would turn a static
             # address into a dynamic one, so only do it when they change.
@@ -230,6 +234,7 @@ class PortsApi(NeutronApiBase):
         device_owner=None,
         binding_host=None,
         transaction=None,
+        description=None,
     ):
         return (
             self.ovn_north.create_ovn_update_command(ovnconst.TABLE_LSP, port)
@@ -237,6 +242,11 @@ class PortsApi(NeutronApiBase):
                 ovnconst.ROW_LSP_EXTERNAL_IDS,
                 {PortMapper.OVN_DEVICE_ID: device_id},
                 device_id,
+            )
+            .add(
+                ovnconst.ROW_LSP_EXTERNAL_IDS,
+                {PortMapper.OVN_DESCRIPTION: description},
+                description is not None,
             )
             .add(
                 ovnconst.ROW_LSP_EXTERNAL_IDS,

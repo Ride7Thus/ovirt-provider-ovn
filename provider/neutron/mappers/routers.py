@@ -72,6 +72,7 @@ class RouterMapper(Mapper):
             rest_data
         )
         enable_snat = RouterMapper._get_enable_snat_from_rest(rest_data)
+        description = Mapper.description_from_rest(rest_data)
 
         if router_id:
             return func(
@@ -84,6 +85,7 @@ class RouterMapper(Mapper):
                 gateway_ip=ip,
                 routes=routes,
                 enable_snat=enable_snat,
+                description=description,
             )
         else:
             return func(
@@ -95,6 +97,7 @@ class RouterMapper(Mapper):
                 gateway_ip=ip,
                 routes=routes,
                 enable_snat=enable_snat,
+                description=description,
             )
 
     @staticmethod
@@ -159,6 +162,9 @@ class RouterMapper(Mapper):
                 ip_utils.without_gateway_routes(row.static_routes)
                 if router.ext_gw_ls_id
                 else row.static_routes
+            ),
+            Mapper.REST_DESCRIPTION: Mapper.description_to_rest(
+                row.external_ids
             ),
         }
 

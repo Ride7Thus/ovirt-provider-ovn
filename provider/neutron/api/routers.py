@@ -82,6 +82,7 @@ class RoutersApi(NeutronApiBase):
         gateway_ip=None,
         routes=None,
         enable_snat=None,
+        description=None,
     ):
         gateway_subnet_id, gateway_ip = self._resolve_external_gateway(
             network_id, gateway_subnet_id, gateway_ip
@@ -94,6 +95,15 @@ class RoutersApi(NeutronApiBase):
 
         router = self.ovn_north.add_lr(name, enabled)
         router_id = str(router.uuid)
+        if description:
+            self.ovn_north.db_set(
+                ovnconst.TABLE_LR,
+                router_id,
+                (
+                    ovnconst.ROW_LR_EXTERNAL_IDS,
+                    {RouterMapper.OVN_DESCRIPTION: description},
+                ),
+            )
 
         self._add_external_gateway_to_router(
             gateway_ip, gateway_subnet_id, network_id, router_id
@@ -131,6 +141,7 @@ class RoutersApi(NeutronApiBase):
         gateway_ip=None,
         routes=None,
         enable_snat=None,
+        description=None,
     ):
         return self._add_router(
             name,
@@ -140,6 +151,7 @@ class RoutersApi(NeutronApiBase):
             gateway_ip,
             routes,
             enable_snat=enable_snat,
+            description=description,
         )
 
     @RouterMapper.validate_update
@@ -154,6 +166,7 @@ class RoutersApi(NeutronApiBase):
         gateway_ip=None,
         routes=None,
         enable_snat=None,
+        description=None,
     ):
         lr = self.ovn_north.get_lr(lr_id=router_id)
         gateway_subnet, gateway_ip = self._resolve_external_gateway(
@@ -225,6 +238,10 @@ class RoutersApi(NeutronApiBase):
             ovnconst.TABLE_LR, router_id
         ).add(ovnconst.ROW_LR_NAME, name, name).add(
             ovnconst.ROW_LR_ENABLED, enabled
+        ).add(
+            ovnconst.ROW_LR_EXTERNAL_IDS,
+            {RouterMapper.OVN_DESCRIPTION: description},
+            description is not None,
         ).execute()
 
         if should_external_gw_be_added:

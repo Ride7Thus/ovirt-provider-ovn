@@ -7,12 +7,6 @@
 These differences from Neutron are marked `xfail(strict=True)` there; fixing
 one makes its test pass, and the mark has to be removed.
 
-- **No `default` security group.** Neutron has one per project; the provider
-  creates `Default` (capital D, its id is the name) only with the first port
-  that has port security, so `--security-group default` and
-  `--remote-group default` fail with "No SecurityGroup found". Renaming it
-  touches existing setups (oVirt, port groups in OVN NB): decide how to alias
-  `default` first.
 - **`admin_state_up` of a port is "enabled and bound".** The mapper reports
   `up and enabled`, so a new port shows `admin_state_up: false` until a chassis
   binds it. In Neutron it is the administrative setting; the bound state is
@@ -21,11 +15,6 @@ one makes its test pass, and the mark has to be removed.
   `None`. Together with the previous item: `status` from `up`,
   `admin_state_up` from `enabled`. Check the UI plugin and oVirt Engine, which
   read `admin_state_up`, before changing it.
-- **`port list --fixed-ip ip-address=X`** is not filtered: the CLI sends
-  `fixed_ips=ip_address=X` (openstacksdk 4.x even sends the list as
-  `['ip_address=X']`), which the generic filter does not understand.
-- **`description` of networks** (and of ports and routers) is not stored:
-  `network set --description` answers 200 and `show` returns `null`.
 
 Refused by design, with a reason the CLI shows, and covered by the tests:
 subnets with `--no-dhcp` (a subnet of this provider is its OVN DHCP options)

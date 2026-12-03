@@ -52,25 +52,52 @@ def assure_security_groups_support(f):
 def wrap_default_group_id(f):
     @wraps(f)
     def inner(wrapped_self, *args, **kwargs):
-        try:
-            default_group = wrapped_self.ovn_north.get_security_group(
-                SecurityGroupMapper.DEFAULT_PG_NAME
-            )
-            default_group_id = default_group.uuid
-            return f(
-                wrapped_self,
-                default_group_id=default_group_id,
-                *args,
-                **kwargs,
-            )
-        except ElementNotFoundError:
-            return f(wrapped_self, *args, **kwargs)
+        default_group = wrapped_self.assure_default_security_group()
+        return f(
+            wrapped_self,
+            default_group_id=default_group.uuid if default_group else None,
+            *args,
+            **kwargs,
+        )
 
     return inner
 
 
 class SecurityGroupsApi(NeutronApiBase):
     """Security groups and their rules (port groups, ACLs)."""
+
+    def assure_default_security_group(self):
+        """
+        The default security group (oVirt's Default), created when it is
+        missing, as Neutron has one in every project. None without security
+        group support.
+        """
+        if not self.security_group_support:
+            return None
+        try:
+            return self.ovn_north.get_security_group(
+                SecurityGroupMapper.DEFAULT_PG_NAME
+            )
+        except ElementNotFoundError:
+            pass
+        try:
+            with self.tx_manager.transaction() as tx:
+                self.ovn_north.assure_default_security_group(tx)
+        except RuntimeError:
+            if not self._default_security_group_exists():
+                raise
+        return self.ovn_north.get_security_group(
+            SecurityGroupMapper.DEFAULT_PG_NAME
+        )
+
+    def _default_security_group_exists(self):
+        try:
+            self.ovn_north.get_security_group(
+                SecurityGroupMapper.DEFAULT_PG_NAME
+            )
+            return True
+        except ElementNotFoundError:
+            return False
 
     @SecurityGroupMapper.map_to_rest
     @wrap_default_group_id

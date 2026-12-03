@@ -72,6 +72,7 @@ class SubnetsApi(NeutronApiBase):
         ip_version,
         dns=None,
         ipv6_address_mode=None,
+        description=None,
     ):
         try:
             network = self.ovn_north.get_ls(ls_id=network_id)
@@ -96,6 +97,8 @@ class SubnetsApi(NeutronApiBase):
             gateway,
             network_mtu or (dhcp_mtu() if dhcp_enable_mtu() else None),
         )
+        if description:
+            external_ids[SubnetMapper.OVN_DESCRIPTION] = description
         options = self.get_subnet_options(
             cidr, gateway, network_mtu, dns, ipv6_address_mode
         )
@@ -196,12 +199,17 @@ class SubnetsApi(NeutronApiBase):
         name=None,
         gateway=None,
         dns=None,
+        description=None,
     ):
         subnet = self.ovn_north.get_dhcp(dhcp_id=subnet_id)
         self.ovn_north.create_ovn_update_command(
             ovnconst.TABLE_DHCP_Options, subnet_id
         ).add(
             ovnconst.ROW_DHCP_EXTERNAL_IDS, {SubnetMapper.OVN_NAME: name}, name
+        ).add(
+            ovnconst.ROW_DHCP_EXTERNAL_IDS,
+            {SubnetMapper.OVN_DESCRIPTION: description},
+            description is not None,
         ).add(
             (
                 ovnconst.ROW_DHCP_OPTIONS

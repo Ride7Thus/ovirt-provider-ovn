@@ -300,7 +300,8 @@ class OvnNorth(object):
     def get_security_group(self, security_group_id):
         try:
             return self.idl.lookup(
-                ovnconst.TABLE_PORT_GROUP, security_group_id
+                ovnconst.TABLE_PORT_GROUP,
+                SecurityGroupMapper.default_group_alias(security_group_id),
             )
         except RowNotFound:
             raise ElementNotFoundError(
@@ -485,6 +486,13 @@ class OvnNorth(object):
                     default_sec_group.name, port_id
                 )
             )
+
+    def assure_default_security_group(self, transaction):
+        return self.assure_group_exists(
+            SecurityGroupMapper.DEFAULT_PG_NAME,
+            transaction,
+            self._ovn_sec_group_api.create_default_sec_group_acls,
+        )
 
     def assure_group_exists(
         self,

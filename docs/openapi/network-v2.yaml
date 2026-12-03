@@ -361,6 +361,23 @@ paths:
       tags: [ports]
       operationId: listPorts
       summary: List ports
+      parameters:
+        - name: fixed_ips
+          in: query
+          required: false
+          description: |
+            As in Neutron, `ip_address=<ip>`, `subnet_id=<id>` or
+            `ip_address_substr=<text>`, repeatable: values of one key are
+            alternatives, different keys must all match one fixed IP of the
+            port. A list sent as its Python repr (`['ip_address=<ip>']`, as
+            openstacksdk 4.x does) is understood too. Other attributes of a
+            port filter by equality.
+          schema:
+            type: array
+            items:
+              type: string
+          style: form
+          explode: true
       responses:
         '200':
           description: The ports, filtered by the query parameters.
@@ -1029,6 +1046,12 @@ components:
       description: UTC, with a `Z` suffix.
       examples: ['2026-11-29T14:00:00Z']
 
+    Description:
+      type: string
+      maxLength: 255
+      description: Free text, stored in the external_ids of the OVN row
+        (`ovirt_description`). Empty when it was never set.
+
     TenantId:
       type: string
       description: The single tenant of the provider, from its configuration.
@@ -1105,12 +1128,14 @@ components:
 
     Network:
       type: object
-      required: [id, name, tenant_id, status, port_security_enabled, ovn_metadata_enabled, mtu]
+      required: [id, name, tenant_id, status, port_security_enabled, ovn_metadata_enabled, mtu, description]
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
         name:
           type: string
+        description:
+          $ref: '#/components/schemas/Description'
         tenant_id:
           $ref: '#/components/schemas/TenantId'
         status:
@@ -1143,6 +1168,8 @@ components:
       properties:
         name:
           type: string
+        description:
+          $ref: '#/components/schemas/Description'
         mtu:
           type: integer
           description: At most `max-allowed-mtu` of the provider configuration, unless that is 0.
@@ -1206,12 +1233,15 @@ components:
         - tags
         - service_types
         - host_routes
+        - description
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
         name:
           type: string
           description: Only present when the subnet has a name.
+        description:
+          $ref: '#/components/schemas/Description'
         cidr:
           $ref: '#/components/schemas/Cidr'
         network_id:
@@ -1252,6 +1282,8 @@ components:
       properties:
         name:
           type: string
+        description:
+          $ref: '#/components/schemas/Description'
         gateway_ip:
           $ref: '#/components/schemas/IpAddress'
         dns_nameservers:
@@ -1272,6 +1304,8 @@ components:
       properties:
         network_id:
           $ref: '#/components/schemas/Uuid'
+        description:
+          $ref: '#/components/schemas/Description'
         cidr:
           $ref: '#/components/schemas/Cidr'
         ip_version:
@@ -1321,11 +1355,14 @@ components:
         - port_security_enabled
         - fixed_ips
         - admin_state_up
+        - description
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
         name:
           type: string
+        description:
+          $ref: '#/components/schemas/Description'
         network_id:
           $ref: '#/components/schemas/Uuid'
         tenant_id:
@@ -1361,6 +1398,8 @@ components:
       properties:
         name:
           type: string
+        description:
+          $ref: '#/components/schemas/Description'
         mac_address:
           type: string
           examples: ['00:1a:4a:16:01:51']
@@ -1470,11 +1509,14 @@ components:
         - tenant_id
         - external_gateway_info
         - routes
+        - description
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
         name:
           type: string
+        description:
+          $ref: '#/components/schemas/Description'
         admin_state_up:
           type: boolean
         status:
@@ -1500,6 +1542,8 @@ components:
       properties:
         name:
           type: string
+        description:
+          $ref: '#/components/schemas/Description'
         admin_state_up:
           type: boolean
           default: true
@@ -1725,6 +1769,11 @@ components:
       properties:
         name:
           type: string
+          description: Any spelling of "default" (any case, with _ - . or
+            spaces) is reserved for the default security group (oVirt's
+            Default) and answers 409, as does renaming a group to it. The
+            default group itself is found under any spelling, by id or name,
+            and exists from the first read of security groups on.
         description:
           type: string
         tenant_id:

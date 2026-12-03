@@ -68,6 +68,7 @@ class PortMapper(Mapper):
         binding_host = rest_data.get(PortMapper.REST_PORT_BINDING_HOST)
         port_security = rest_data.get(PortMapper.REST_PORT_SECURITY_ENABLED)
         security_groups = rest_data.get(PortMapper.REST_PORT_SECURITY_GROUPS)
+        description = Mapper.description_from_rest(rest_data)
 
         if port_id:
             return func(
@@ -83,6 +84,7 @@ class PortMapper(Mapper):
                 binding_host=binding_host,
                 port_security=port_security,
                 security_groups=security_groups,
+                description=description,
             )
         else:
             return func(
@@ -97,6 +99,7 @@ class PortMapper(Mapper):
                 binding_host=binding_host,
                 port_security=port_security,
                 security_groups=security_groups,
+                description=description,
             )
 
     @staticmethod
@@ -133,6 +136,9 @@ class PortMapper(Mapper):
             ),
             PortMapper.REST_PORT_ADMIN_STATE_UP: bool(
                 (lsp.up and lsp.up[0]) and (not lsp.enabled or lsp.enabled[0])
+            ),
+            Mapper.REST_DESCRIPTION: Mapper.description_to_rest(
+                lsp.external_ids
             ),
         }
         if PortMapper.OVN_DEVICE_ID in lsp.external_ids:
@@ -183,7 +189,9 @@ class PortMapper(Mapper):
     @staticmethod
     def _map_sec_group_names(group_names):
         return [
-            SecurityGroupMapper._extract_security_group_id(group_name)
+            SecurityGroupMapper._extract_security_group_id(
+                SecurityGroupMapper.default_group_alias(group_name)
+            )
             for group_name in group_names
         ]
 

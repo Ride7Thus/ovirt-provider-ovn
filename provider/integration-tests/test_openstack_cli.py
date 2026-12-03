@@ -191,10 +191,12 @@ class TestNetworks(object):
         osc('network delete ' + ' '.join(created), output=False)
         assert not set(ids(osc('network list'))) & set(created)
 
-    @pytest.mark.xfail(strict=True, reason='description is not stored')
-    def test_description(self, network):
-        osc('network set --description hello ' + network['id'], output=False)
-        assert osc('network show ' + network['id'])['description'] == 'hello'
+    def test_description(self, cleanup):
+        net = osc('network create {} --description first'.format(unique('d')))
+        cleanup('network delete ' + net['id'])
+        assert osc('network show ' + net['id'])['description'] == 'first'
+        osc('network set --description second ' + net['id'], output=False)
+        assert osc('network show ' + net['id'])['description'] == 'second'
 
 
 class TestSubnets(object):
@@ -281,9 +283,18 @@ class TestPorts(object):
         assert shown['name'] == 'renamed'
         assert ids(shown['fixed_ips'], 'ip_address') == ['10.40.0.60']
 
-    @pytest.mark.xfail(
-        strict=True, reason='ports can not be filtered by fixed_ips'
-    )
+    def test_description(self, network, subnet, cleanup):
+        port = osc(
+            'port create {} --network {} --description first'.format(
+                unique('d'), network['id']
+            )
+        )
+        cleanup('port delete ' + port['id'])
+        osc('port set --description second ' + port['id'], output=False)
+        assert osc('port show ' + port['id'])['description'] == 'second'
+        osc('subnet set --description sub ' + subnet['id'], output=False)
+        assert osc('subnet show ' + subnet['id'])['description'] == 'sub'
+
     def test_filter_by_fixed_ip(self, network, subnet, cleanup):
         for address in ('10.40.0.55', '10.40.0.56'):
             port = osc(
@@ -410,11 +421,45 @@ class TestSecurityGroups(object):
         cleanup('port delete ' + port['id'])
         assert group['id'] in port['security_group_ids']
 
-    @pytest.mark.xfail(
-        strict=True, reason='there is no "default" security group'
-    )
-    def test_default_group(self):
-        assert osc('security group show default')['name'] == 'default'
+    @pytest.mark.parametrize('name', ['default', 'Default', 'DEFAULT'])
+    def test_default_group(self, name):
+        group = osc('security group show ' + name)
+        assert group['name'] == 'Default'
+        listed = osc('security group list')
+        assert [g['ID'] for g in listed if g['Name'] == 'Default'] == [
+            group['id']
+        ]
+
+    def test_default_group_on_a_port_and_in_a_rule(
+        self, network, subnet, cleanup
+    ):
+        port = osc(
+            'port create {} --network {} --security-group default'.format(
+                unique('p'), network['id']
+            )
+        )
+        cleanup('port delete ' + port['id'])
+        default = osc('security group show default')
+        assert port['security_group_ids'] == [default['id']]
+
+        group = osc('security group create ' + unique('sg'))
+        cleanup('security group delete ' + group['id'])
+        rule = osc(
+            'security group rule create --protocol tcp --dst-port 22 '
+            '--remote-group default ' + group['id']
+        )
+        assert rule['remote_group_id'] == default['id']
+
+    @pytest.mark.parametrize('name', ['default', 'DEFAULT', 'de_fault'])
+    def test_default_name_is_reserved(self, name, cleanup):
+        error = osc_fails('security group create ' + name)
+        assert 'reserved' in error
+        group = osc('security group create ' + unique('sg'))
+        cleanup('security group delete ' + group['id'])
+        error = osc_fails(
+            'security group set --name {} {}'.format(name, group['id'])
+        )
+        assert 'reserved' in error
 
 
 class TestRouters(object):
@@ -459,9 +504,13 @@ class TestRouters(object):
         osc('router unset --route {} {}'.format(route, rid), output=False)
         assert osc('router show ' + rid)['routes'] == []
 
-        osc('router set --name renamed --disable ' + rid, output=False)
+        osc(
+            'router set --name renamed --disable --description gw ' + rid,
+            output=False,
+        )
         shown = osc('router show ' + rid)
         assert (shown['name'], shown['admin_state_up']) == ('renamed', False)
+        assert shown['description'] == 'gw'
 
     def test_interface_by_port(self, network, subnet, cleanup):
         router = osc('router create ' + unique('router'))

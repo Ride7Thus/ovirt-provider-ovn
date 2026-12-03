@@ -73,6 +73,7 @@ class NetworkMapper(Mapper):
         ovn_metadata = rest_network_data.get(
             NetworkMapper.REST_OVN_METADATA_ENABLED
         )
+        description = Mapper.description_from_rest(rest_network_data)
         if network_id:
             return func(
                 wrapped_self,
@@ -83,6 +84,7 @@ class NetworkMapper(Mapper):
                 mtu=mtu,
                 port_security_enabled=port_security,
                 ovn_metadata_enabled=ovn_metadata,
+                description=description,
             )
         return func(
             wrapped_self,
@@ -92,6 +94,7 @@ class NetworkMapper(Mapper):
             mtu=mtu,
             port_security_enabled=port_security,
             ovn_metadata_enabled=ovn_metadata,
+            description=description,
         )
 
     @staticmethod
@@ -114,6 +117,9 @@ class NetworkMapper(Mapper):
             ),
             NetworkMapper.REST_OVN_METADATA_ENABLED: Mapper._str2bool(
                 str(ls.external_ids.get(metadata.OVN_METADATA_ENABLED, False))
+            ),
+            Mapper.REST_DESCRIPTION: Mapper.description_to_rest(
+                ls.external_ids
             ),
         }
         result[NetworkMapper.REST_MTU] = int(
