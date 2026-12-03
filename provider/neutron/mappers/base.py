@@ -169,9 +169,9 @@ class UnsupportedDataValueError(RestDataError):
         self._supported_values = supported_values
 
     def __str__(self):
-        return (
-            self.message.format(key=self._key, value=self._value)
-            + self.extra_msg.format(allowed_values=self._supported_values)
-            if self._supported_values
-            else ""
-        )
+        message = self.message.format(key=self._key, value=self._value)
+        if self._supported_values:
+            message += self.extra_msg.format(
+                allowed_values=self._supported_values
+            )
+        return message
