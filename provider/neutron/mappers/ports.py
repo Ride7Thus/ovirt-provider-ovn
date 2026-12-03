@@ -39,6 +39,9 @@ class PortMapper(Mapper):
     REST_PORT_NAME = 'name'
     REST_PORT_MAC_ADDRESS = 'mac_address'
     REST_PORT_ADMIN_STATE_UP = 'admin_state_up'
+    REST_PORT_STATUS = 'status'
+    PORT_STATUS_ACTIVE = 'ACTIVE'
+    PORT_STATUS_DOWN = 'DOWN'
     REST_PORT_DEVICE_ID = 'device_id'
     REST_PORT_DEVICE_OWNER = 'device_owner'
     REST_PORT_SECURITY_GROUPS = 'security_groups'
@@ -106,16 +109,17 @@ class PortMapper(Mapper):
     def row2rest(row):
         """
         Maps the db rows (lsp, ls) to a Json representation of a port.
-        The 'admin_state_up' property of the lsp is the product of
-        two values:
-        - lsp.up - managed internally by OVN, True only if
-        set explicitly to [True]
-        - lsp.enabled - set by the user, True if empty (None) or
-        set to [True]
+        As in Neutron:
+        - admin_state_up is the administrative setting, lsp.enabled (true
+          when empty);
+        - status is ACTIVE when the port is enabled and up (lsp.up, set by
+          OVN once a chassis has bound it), DOWN otherwise.
         """
         if not row:
             return {}
         lsp, ls, dhcp_options, lrp = row
+        enabled = not lsp.enabled or bool(lsp.enabled[0])
+        up = bool(lsp.up and lsp.up[0])
         rest_data = {
             PortMapper.REST_PORT_ID: lsp.name,
             PortMapper.REST_PORT_NAME: lsp.external_ids[
@@ -134,8 +138,11 @@ class PortMapper(Mapper):
             PortMapper.REST_PORT_FIXED_IPS: PortMapper.get_fixed_ips(
                 lsp, dhcp_options, lrp
             ),
-            PortMapper.REST_PORT_ADMIN_STATE_UP: bool(
-                (lsp.up and lsp.up[0]) and (not lsp.enabled or lsp.enabled[0])
+            PortMapper.REST_PORT_ADMIN_STATE_UP: enabled,
+            PortMapper.REST_PORT_STATUS: (
+                PortMapper.PORT_STATUS_ACTIVE
+                if enabled and up
+                else PortMapper.PORT_STATUS_DOWN
             ),
             Mapper.REST_DESCRIPTION: Mapper.description_to_rest(
                 lsp.external_ids

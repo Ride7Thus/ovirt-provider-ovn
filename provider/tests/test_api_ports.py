@@ -348,22 +348,25 @@ class TestPortsApi(OvnNorthData):
         assert mock_del_command.call_count == 0
 
     def test_port_admin_state_up_none_enabled_none(self, mock_connection):
-        self._port_admin_state(mock_connection, None, None, False)
+        self._port_admin_state(mock_connection, None, None, True, 'DOWN')
 
     def test_port_admin_state_up_true_enabled_none(self, mock_connection):
-        self._port_admin_state(mock_connection, [True], None, True)
+        self._port_admin_state(mock_connection, [True], None, True, 'ACTIVE')
 
     def test_port_admin_state_up_false_enabled_none(self, mock_connection):
-        self._port_admin_state(mock_connection, [False], None, False)
+        self._port_admin_state(mock_connection, [False], None, True, 'DOWN')
 
     def test_port_admin_state_up_none_enabled_true(self, mock_connection):
-        self._port_admin_state(mock_connection, None, [True], False)
+        self._port_admin_state(mock_connection, None, [True], True, 'DOWN')
 
     def test_port_admin_state_up_true_enabled_true(self, mock_connection):
-        self._port_admin_state(mock_connection, [True], [True], True)
+        self._port_admin_state(mock_connection, [True], [True], True, 'ACTIVE')
 
     def test_port_admin_state_up_false_enabled_true(self, mock_connection):
-        self._port_admin_state(mock_connection, [False], [True], False)
+        self._port_admin_state(mock_connection, [False], [True], True, 'DOWN')
+
+    def test_port_admin_state_up_true_enabled_false(self, mock_connection):
+        self._port_admin_state(mock_connection, [True], [False], False, 'DOWN')
 
     @mock.patch(
         'ovsdbapp.schema.ovn_northbound.commands.DhcpOptionsListCommand.'
@@ -379,7 +382,8 @@ class TestPortsApi(OvnNorthData):
         mock_connection,
         is_up,
         is_enabled,
-        result,
+        admin_state_up,
+        status,
         mock_lsp_get,
         mock_ls_list,
     ):
@@ -401,7 +405,8 @@ class TestPortsApi(OvnNorthData):
 
         ovn_north = NeutronApi()
         port = ovn_north.get_port(OvnNorthData.PORT_ID01)
-        assert port[PortMapper.REST_PORT_ADMIN_STATE_UP] == result
+        assert port[PortMapper.REST_PORT_ADMIN_STATE_UP] is admin_state_up
+        assert port[PortMapper.REST_PORT_STATUS] == status
 
     @mock.patch(
         'ovsdbapp.backend.ovs_idl.transaction.Transaction.commit',

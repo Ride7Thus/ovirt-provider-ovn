@@ -25,9 +25,8 @@ The CLI finds the provider through the Keystone v2 catalog of the cloud
 The catalog must point at addresses the test host reaches, including the
 load balancer port.
 
-Known differences from Neutron are marked xfail(strict=True) and described in
-BACKLOG.md ("OpenStack CLI compatibility"); a fix makes them pass, and the
-mark has to go.
+A known difference from Neutron is marked xfail(strict=True) and described in
+BACKLOG.md; a fix makes it pass, and the mark has to go.
 """
 
 import json
@@ -343,10 +342,6 @@ class TestPorts(object):
         assert shown['port_security_enabled'] is False
         assert shown['security_group_ids'] == []
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason='admin_state_up is enabled and bound to a chassis',
-    )
     def test_admin_state_up_is_the_administrative_state(
         self, network, cleanup
     ):
@@ -355,14 +350,21 @@ class TestPorts(object):
         )
         cleanup('port delete ' + port['id'])
         assert port['admin_state_up'] is True
+        assert port['status'] == 'DOWN'
 
-    @pytest.mark.xfail(strict=True, reason='ports have no status')
-    def test_status(self, network, cleanup):
-        port = osc(
-            'port create {} --network {}'.format(unique('st'), network['id'])
+        osc('port set --disable ' + port['id'], output=False)
+        shown = osc('port show ' + port['id'])
+        assert (shown['admin_state_up'], shown['status']) == (False, 'DOWN')
+        osc('port set --enable ' + port['id'], output=False)
+        assert osc('port show ' + port['id'])['admin_state_up'] is True
+
+        disabled = osc(
+            'port create {} --network {} --disable'.format(
+                unique('off'), network['id']
+            )
         )
-        cleanup('port delete ' + port['id'])
-        assert port['status'] in ('ACTIVE', 'DOWN')
+        cleanup('port delete ' + disabled['id'])
+        assert disabled['admin_state_up'] is False
 
 
 class TestSecurityGroups(object):

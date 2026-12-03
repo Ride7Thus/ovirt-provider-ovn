@@ -1,26 +1,5 @@
 # Backlog
 
-## OpenStack CLI compatibility
-
-`provider/integration-tests/test_openstack_cli.py` runs the OpenStack CLI
-(python-openstackclient 10.x, python-octaviaclient 3.x) against the provider.
-These differences from Neutron are marked `xfail(strict=True)` there; fixing
-one makes its test pass, and the mark has to be removed.
-
-- **`admin_state_up` of a port is "enabled and bound".** The mapper reports
-  `up and enabled`, so a new port shows `admin_state_up: false` until a chassis
-  binds it. In Neutron it is the administrative setting; the bound state is
-  `status`.
-- **Ports have no `status`** (`ACTIVE`/`DOWN` in Neutron); the CLI shows
-  `None`. Together with the previous item: `status` from `up`,
-  `admin_state_up` from `enabled`. Check the UI plugin and oVirt Engine, which
-  read `admin_state_up`, before changing it.
-
-Refused by design, with a reason the CLI shows, and covered by the tests:
-subnets with `--no-dhcp` (a subnet of this provider is its OVN DHCP options)
-and pool algorithms other than `SOURCE_IP_PORT` (as in ovn-octavia-provider:
-OVN load balancers have no other).
-
 ## Unit tests fail with ovsdbapp 3.x
 
 `tox -e coverage` pins `ovsdbapp<3` (see `tox.ini`). The reason: ovsdbapp
