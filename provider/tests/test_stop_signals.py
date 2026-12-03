@@ -37,8 +37,14 @@ CHILD = textwrap.dedent(
     import logging
     import sys
     import time
+    import types
     from http.server import BaseHTTPRequestHandler
     from http.server import HTTPServer
+
+    try:
+        import version
+    except ImportError:
+        sys.modules['version'] = types.ModuleType('version')
 
     import ovirt_provider_ovn
 
@@ -63,7 +69,10 @@ def run_child(mode, signum, delay):
         env=env,
         text=True,
     )
-    assert child.stdout.readline().strip() == 'ready'
+    first = child.stdout.readline()
+    if first.strip() != 'ready':
+        child.kill()
+        pytest.fail('the child did not start:\n' + first + child.stdout.read())
     time.sleep(delay)
     started = time.monotonic()
     child.send_signal(signum)
