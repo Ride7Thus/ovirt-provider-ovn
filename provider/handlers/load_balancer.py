@@ -30,9 +30,34 @@ from neutron.mappers.load_balancers import filter_items
 from neutron.neutron_api import NeutronApi
 from ovirt_provider_config_common import url_filter_exception
 
+LB_ERROR_MESSAGE = """
+{
+  "faultcode": "@FAULTCODE@",
+  "faultstring": %(explain)s,
+  "debuginfo": null,
+  "error": {
+    "message": %(explain)s,
+    "code": %(code)d,
+    "title": "%(message)s"
+  }
+}
+"""
+
 
 class LoadBalancerHandler(SelectingHandler):
-    """The Octavia v2 API, on its own port."""
+    """
+    The Octavia v2 API, on its own port.
+
+    Errors carry Octavia's faultcode/faultstring/debuginfo, which the Octavia
+    clients (python-octaviaclient, openstacksdk) show, next to the error
+    object of the other APIs of the provider.
+    """
+
+    def send_error(self, code, message=None, explain=None):
+        self.error_message_format = LB_ERROR_MESSAGE.replace(
+            '@FAULTCODE@', 'Server' if code >= 500 else 'Client'
+        )
+        super(LoadBalancerHandler, self).send_error(code, message, explain)
 
     def _parse_request_path(self, full_path):
         path_parts, query = BaseHandler._parse_request_path(full_path)

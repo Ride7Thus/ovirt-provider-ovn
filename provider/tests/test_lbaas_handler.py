@@ -17,6 +17,7 @@
 # Refer to the README and COPYING files for full details of the license
 from __future__ import absolute_import
 
+import io
 import json
 from unittest import mock
 
@@ -155,3 +156,30 @@ class TestCatalog(object):
     @mock.patch('handlers.keystone_responses.octavia_port', return_value=0)
     def test_disabled(self, port, create, validate):
         assert 'load-balancer' not in self._catalog_types()
+
+
+class TestErrors(object):
+    def _error_body(self, code, explain):
+        handler = object.__new__(LoadBalancerHandler)
+        handler.wfile = io.BytesIO()
+        handler.request_version = 'HTTP/1.1'
+        handler.requestline = 'POST /v2/lbaas/pools HTTP/1.1'
+        handler.command = 'POST'
+        handler.client_address = ('127.0.0.1', 0)
+        handler.log_request = mock.Mock()
+        handler.log_error = mock.Mock()
+        handler.send_error(code, explain=json.dumps(explain))
+        response = handler.wfile.getvalue().decode()
+        return json.loads(response.split('\r\n\r\n', 1)[1])
+
+    @pytest.mark.parametrize(
+        'code,faultcode',
+        [(http_client.BAD_REQUEST, 'Client'), (500, 'Server')],
+    )
+    def test_octavia_and_provider_fields(self, code, faultcode):
+        body = self._error_body(code, 'lb_algorithm is not supported')
+        assert body['faultcode'] == faultcode
+        assert body['faultstring'] == 'lb_algorithm is not supported'
+        assert body['debuginfo'] is None
+        assert body['error']['message'] == 'lb_algorithm is not supported'
+        assert body['error']['code'] == code
