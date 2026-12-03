@@ -145,6 +145,30 @@ to OVN.
 
 
 %changelog
+* Thu Dec 03 2026 Ride7Thus <dred924@gmail.com> - 1.3.0-1
+- Support OVN 24.03
+- Add floating IPs
+- Add SNAT on router external gateways and ovn-gateway-chassis
+- Pick the router gateway subnet and address when the request leaves them out
+- Add a network load balancer: the Octavia v2 API on OVN (octavia-port)
+- Add the OVN NB side of the metadata service for ovirt-ovn-metadata-agent
+  (ovn_metadata_enabled, [METADATA] ovn-metadata-enabled-default,
+  ovn_metadata_sync.py)
+- Serve requests in parallel and group commit parallel security group
+  rule changes
+- Cache successful token validations (auth-token-validation-cache-seconds)
+- Accept WebAdmin SSO tokens in the ovirt auth plugins
+- Add ovirt-admin-role-scope to accept the AuthorizationByRole role on any
+  object
+- Neutron compatible allocation pools, DNS servers, security group
+  timestamps and port ranges
+- Run on Python 3.12 on el8, el9 and el10
+- Add OpenAPI contracts of the Networking, Identity and Load Balancer APIs
+- Fix a renamed router getting lost, router status, security group rule
+  descriptions and ethertype, router interface removal by subnet, static
+  port addresses on update, the AuthorizationByGroup defaults and engine
+  API error handling
+
 * Fri Oct 17 2025 Jean-Louis Dupond <jean-louis@dupond.be> - 1.2.37-1
 - Drop Python2 support
 - Add build for CentOS 10
