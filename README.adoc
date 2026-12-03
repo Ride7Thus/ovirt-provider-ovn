@@ -12,6 +12,19 @@ a proxy between oVirt engine and OVN  Northbound  Database.
 This role is called a "Cloud Management System (CMS) Plugin" in the OVN
 documentation.
 
+About this fork
+---------------
+This repository is a fork of https://github.com/oVirt/ovirt-provider-ovn.
+The code up to release 1.2.37 comes from the oVirt project and keeps its
+copyright notices. The functionality added since then (release 1.3.0 and
+later: floating IPs, SNAT and gateway chassis, the network load balancer,
+parallel request handling, WebAdmin SSO tokens, the OVN metadata service and
+the other changes listed in the RPM changelog) is independent volunteer work
+by the ovirt-provider-ovn contributors. It is not developed, supported or
+endorsed by Red Hat or by the oVirt project. Files with such changes carry
+the notice "Copyright 2026 the ovirt-provider-ovn contributors"; the license
+stays GPL-2.0-or-later.
+
 Configuration
 -------------
 The configuration of the ovirt-provider-ovn service is read from

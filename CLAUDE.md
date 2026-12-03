@@ -1,0 +1,79 @@
+# ovirt-provider-ovn
+
+An OpenStack Networking (Neutron v2), Identity (Keystone v2 tokens) and Load
+Balancer (Octavia v2) API for oVirt, implemented on the OVN Northbound DB
+through `ovsdbapp`. oVirt Engine uses it as an external network provider; the
+`driver/` part runs on the hypervisors (vdsm hooks, ovn-controller setup).
+This repository is a fork of oVirt's; `README.adoc` documents the
+configuration, `docs/specs/` the designs, `docs/openapi/` the API contracts,
+`BACKLOG.md` the known open work.
+
+The functionality added since 1.2.37 is independent volunteer work of the
+ovirt-provider-ovn contributors, not of Red Hat or the oVirt project (see
+"About this fork" in `README.adoc`). Copyright headers:
+- a new file: `# Copyright <year> the ovirt-provider-ovn contributors`;
+- a change to a file with a Red Hat notice: keep that line and add
+  `# Copyright <year> the ovirt-provider-ovn contributors` after it, once.
+
+Never put Red Hat in the header of a new file.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `provider/ovirt_provider_ovn.py` | entry point: Keystone `:35357`, Neutron `:9696`, Octavia `octavia-port` (`:9876`) HTTP servers |
+| `provider/handlers/` | HTTP handlers; routes are registered with `@rest(METHOD, PATH, ...)` in `neutron_routes/` and `lbaas_routes/` |
+| `provider/neutron/neutron_api.py` | `NeutronApi`, composed of the per-resource mixins in `neutron/api/` (they call each other through it, hence `# pylint: disable=no-member` there) |
+| `provider/neutron/mappers/` | REST <-> OVN rows; decorators `validate_add`/`validate_update`, `map_from_rest` (takes the bare body, no `{"network": ...}` envelope), `map_to_rest` |
+| `provider/ovndb/` | NB access: `ovn_north.py` (`OvnNorth`), ACLs, load balancer rendering (`lb_render.py`, `lb_commands.py`) |
+| `provider/ovn_connection.py` | the IDL connection, `execute()` (maps ovsdbapp errors to 400/404), `OvnTransactionManager` |
+| `provider/auth/plugins/` | auth: `ovirt` (engine SSO: by user name, role or group) and `static_token` |
+| `provider/neutron/metadata.py`, `neutron/api/metadata.py` | NB side of the OVN metadata service (`docs/specs/metadata.md`) |
+| `provider/tests/` | unit tests; `provider/integration-tests/` run against containers (Ansible `openstack.cloud`) |
+| `automation/` | CI scripts, `check_openapi.py`, test containers |
+
+## How the code works
+
+- Each API request opens one transaction (`with self.tx_manager.transaction() as tx: tx.add(cmd)`), see `docs/specs/tx_behavior.md`. Some older paths still `execute()` commands directly.
+- Reads come from the IDL cache. Changes made in a transaction are visible only after it commits, so logic that must see them (e.g. `sync_metadata()`) runs after the commit and must be idempotent.
+- Errors: raise `BadRequestError` (400), `ElementNotFoundError` (404), `ConflictError` (409) from `handlers/base_handler.py`; any other exception becomes 500.
+- A port is an oVirt port when its `external_ids` has `ovirt_nic_name`; other LSPs (router, localnet, floating IP, load balancer health check, metadata ports) must not be usable through the port API.
+- Router names are deliberately not indexed in the IDL (`ovn_connection.UNINDEXED_COLUMNS`): python-ovs loses rows whose indexed column this IDL changes.
+- `external_ids` keys read by other components are contracts, e.g. the metadata port keys read by ovirt-ovn-metadata-agent. Do not rename them.
+
+## Tests and checks
+
+Nothing is installed on the host: no pip, no virtualenv. Everything runs in containers.
+
+- CI image (amd64): `automation/run_tests_in_container.sh` runs `make check unittest` in `quay.io/ovirt/ovirt-provider-ovn-tests:<el>`; `IMAGE_TAG=almalinux-10`, `CONTAINER_CMD=docker`, `CONTAINER_ARGS="--platform linux/amd64"` as needed.
+- On an arm64 machine, build a throwaway image from `python:3.12` with `ovsdbapp==2.10.0 netaddr requests pytest mock requests-mock black flake8 pylint openapi-spec-validator pyyaml`, mount the tree and run `python -m pytest provider/tests` with `PYTHONPATH=provider`.
+- Before a commit, all of these must pass:
+  - `black -l 79 -S --check provider driver`
+  - `flake8 provider driver`
+  - `PYTHONPATH=provider pylint --errors-only provider driver`
+  - `PYTHONPATH=provider python automation/check_openapi.py`
+  - the unit tests
+  
+  CI runs them on el8, el9 and el10, plus the integration tests.
+- Unit test style for new logic: build the API with `object.__new__(NeutronApi)` and `MagicMock` `idl`/`ovn_north`/`tx_manager` (see `tests/test_router_gateway.py`, `tests/test_metadata.py`), and assert on the commands added to the transaction. A new test must fail without the change.
+- `ovsdbapp<3` is pinned for the tests (see `BACKLOG.md`).
+- Live checks: OVN central containers with the provider running from the tree; NB/SB state checked with `ovn-nbctl`/`ovn-sbctl`. Clean up test networks afterwards.
+
+## Conventions
+
+- Code, comments, docs, commit messages and PR descriptions are in English.
+- Do not add `#` comments. A file that needs explanation gets it in its header (module docstring); functions get docstrings. Functional directives (`# pylint: disable=...`, `# noqa`) stay. Check `git diff origin/master -U0 | grep '^+.*#'` before a PR.
+- A change to the API updates its contract in `docs/openapi/` (`check_openapi.py` compares paths and methods with the served routes). A new option goes into `README.adoc` and the sample `provider/ovirt-provider-ovn.conf`. A new feature gets a spec in `docs/specs/`. Problems found but not fixed go into `BACKLOG.md`.
+- Defaults must not change the behavior of existing installations after an update. New behavior is opt-in (e.g. `ovirt-admin-role-scope=system`, networks without `ovn_metadata_enabled` are off).
+- Commits: imperative subject; the body explains why and how the change was verified. Attribution trailers as configured.
+
+## Git workflow
+
+- One branch per change from an up-to-date `master`, a PR to `master`, merge commits.
+- Avoid stacked PRs. A PR based on another branch that is merged after its base was merged never reaches `master`; that happened with #8 and had to be redone as #11. If stacking is unavoidable, retarget it to `master` before merging.
+
+## Releases
+
+1. In a `release/<version>` branch, set `VERSION` in the `Makefile` and add a `%changelog` entry to `ovirt-provider-ovn.spec.in` (`* <date> <name> <<email>> - <version>-1`); commit as `build: ovirt-provider-ovn-<version>-1`, PR, merge.
+2. Tag the merge commit on `master` with `<version>` (or `<version>-<n>` for release `n`) and push the tag. `build.yml` takes the RPM release from the tag; untagged builds get a `.<timestamp>.git<hash>` suffix.
+3. `publish-rpms` runs only in the `oVirt` organization; in this fork a tag only builds the RPMs in CI.
