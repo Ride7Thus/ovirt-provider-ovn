@@ -64,6 +64,8 @@ class NetworkMapper(Mapper):
         provider_segmentation_id = rest_network_data.get(
             NetworkMapper.REST_PROVIDER_SEGMENTATION_ID
         )
+        if provider_segmentation_id is not None:
+            provider_segmentation_id = int(provider_segmentation_id)
         mtu = rest_network_data.get(NetworkMapper.REST_MTU)
         port_security = rest_network_data.get(
             NetworkMapper.REST_PORT_SECURITY_ENABLED
@@ -204,11 +206,29 @@ class NetworkMapper(Mapper):
                     'provider:physical_network is mandatory for network type '
                     'vlan'
                 )
+            NetworkMapper._validate_vlan_id(
+                rest_data[NetworkMapper.REST_PROVIDER_SEGMENTATION_ID]
+            )
         else:
             raise PhysicalNetworkProviderDataError(
                 'provider:network_type [{}] is not supported'.format(
                     network_type
                 )
+            )
+
+    @staticmethod
+    def _validate_vlan_id(vlan):
+        """
+        A VLAN id from 1 to 4094, as an integer or, as the OpenStack CLI
+        sends it, a string of one.
+        """
+        valid = (isinstance(vlan, int) and not isinstance(vlan, bool)) or (
+            isinstance(vlan, str) and vlan.strip().isdigit()
+        )
+        if not valid or not 1 <= int(vlan) <= 4094:
+            raise PhysicalNetworkProviderDataError(
+                'provider:segmentation_id must be a VLAN id from 1 to 4094, '
+                'not {!r}'.format(vlan)
             )
 
     @staticmethod
