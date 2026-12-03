@@ -144,7 +144,9 @@ class RouterInterfacesApi(NeutronApiBase):
             )
 
     def _update_routing_lsp_by_port(self, port_id, router_id, transaction):
-        port = self.ovn_north.get_lsp(lsp_id=port_id)
+        port = self._wait_for_dynamic_address(
+            self.ovn_north.get_lsp(lsp_id=port_id)
+        )
         if metadata.is_metadata_port(port):
             raise ElementNotFoundError(f'Port {port_id} does not exist')
         if port.type == ovnconst.LSP_TYPE_ROUTER:

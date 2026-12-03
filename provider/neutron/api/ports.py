@@ -19,6 +19,8 @@
 
 from __future__ import absolute_import
 
+import logging
+import time
 import uuid
 
 from ovsdbapp.backend.ovs_idl.idlutils import RowNotFound
@@ -44,9 +46,45 @@ from neutron.api.base import NeutronApiBase
 # it, which pylint can not see.
 # pylint: disable=no-member
 
+DYNAMIC_ADDRESS_TIMEOUT = 5.0
+DYNAMIC_ADDRESS_POLL_INTERVAL = 0.02
+
 
 class PortsApi(NeutronApiBase):
     """Ports (OVN logical switch ports)."""
+
+    def _wait_for_dynamic_address(self, lsp):
+        """
+        Return the port once ovn-northd has given it its dynamic address.
+
+        A port created or updated without an address gets one from
+        ovn-northd after the commit. Neutron answers with the address, and
+        clients use it right away, e.g. associate a floating IP or attach
+        the port to a router, so wait for northd, at most
+        DYNAMIC_ADDRESS_TIMEOUT seconds; after that the port is returned
+        without the address, as before.
+        """
+        deadline = time.monotonic() + DYNAMIC_ADDRESS_TIMEOUT
+        while self._awaits_dynamic_address(lsp):
+            if time.monotonic() >= deadline:
+                logging.warning(
+                    'Port %s got no dynamic address from ovn-northd within '
+                    '%s seconds',
+                    lsp.name,
+                    DYNAMIC_ADDRESS_TIMEOUT,
+                )
+                break
+            time.sleep(DYNAMIC_ADDRESS_POLL_INTERVAL)
+            lsp = self.ovn_north.get_lsp(lsp_id=lsp.name)
+        return lsp
+
+    @staticmethod
+    def _awaits_dynamic_address(lsp):
+        return bool(
+            lsp.addresses
+            and ovnconst.LSP_ADDRESS_TYPE_DYNAMIC in lsp.addresses[0].split()
+            and not lsp.dynamic_addresses
+        )
 
     @PortMapper.map_to_rest
     def list_ports(self):
@@ -162,7 +200,9 @@ class PortsApi(NeutronApiBase):
                 port_id, security_groups, tx
             )
         port_data = self._get_network_port(
-            self.ovn_north.get_lsp(ovirt_lsp_id=port_id)
+            self._wait_for_dynamic_address(
+                self.ovn_north.get_lsp(ovirt_lsp_id=port_id)
+            )
         )
         return self._serialize_port(port_data)
 
@@ -223,6 +263,9 @@ class PortsApi(NeutronApiBase):
             self._update_port_security_groups(
                 port, security_groups, tx, port_security=port_security
             )
+        self._wait_for_dynamic_address(
+            self.ovn_north.get_lsp(ovirt_lsp_id=port_id)
+        )
         return self.get_port(port_id)
 
     def _update_lsp_bound_lrp(self, port_id, fixed_ips):
