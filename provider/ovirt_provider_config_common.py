@@ -35,6 +35,9 @@ from ovirt_provider_config import DEFAULT_DHCP_SERVER_MAC
 from ovirt_provider_config import DEFAULT_KEYSTONE_PORT
 from ovirt_provider_config import DEFAULT_NETWORK_GATEWAY_CHASSIS
 from ovirt_provider_config import DEFAULT_NETWORK_PORT_SECURITY_ENABLED
+from ovirt_provider_config import CONFIG_SECTION_METADATA
+from ovirt_provider_config import KEY_OVN_METADATA_ENABLED_DEFAULT
+from ovirt_provider_config import DEFAULT_OVN_METADATA_ENABLED
 from ovirt_provider_config import DEFAULT_NEUTRON_PORT
 from ovirt_provider_config import DEFAULT_NOVA_PORT
 from ovirt_provider_config import DEFAULT_OPENSTACK_KEYSTONE_ID
@@ -354,6 +357,14 @@ def default_port_security_enabled():
         CONFIG_SECTION_NETWORK,
         KEY_NETWORK_PORT_SECURITY_ENABLED,
         DEFAULT_NETWORK_PORT_SECURITY_ENABLED,
+    )
+
+
+def default_ovn_metadata_enabled():
+    return ovirt_provider_config.getboolean(
+        CONFIG_SECTION_METADATA,
+        KEY_OVN_METADATA_ENABLED_DEFAULT,
+        DEFAULT_OVN_METADATA_ENABLED,
     )
 
 

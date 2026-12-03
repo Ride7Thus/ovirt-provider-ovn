@@ -174,7 +174,9 @@ class OvnNorth(object):
         if ovirt_lsp_id:
             lsp = ovn_connection.execute(self.idl.lsp_get(ovirt_lsp_id))
             if not self._is_port_ovirt_controlled(lsp):
-                raise ValueError('Not an ovirt controller port')
+                raise ElementNotFoundError(
+                    'Port {} does not exist'.format(ovirt_lsp_id)
+                )
             return lsp
         if lrp:
             return ovn_connection.execute(

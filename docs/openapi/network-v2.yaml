@@ -1105,7 +1105,7 @@ components:
 
     Network:
       type: object
-      required: [id, name, tenant_id, status, port_security_enabled, mtu]
+      required: [id, name, tenant_id, status, port_security_enabled, ovn_metadata_enabled, mtu]
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
@@ -1118,6 +1118,12 @@ components:
           const: ACTIVE
         port_security_enabled:
           type: boolean
+        ovn_metadata_enabled:
+          type: boolean
+          description: |
+            Whether the VMs of the network get the metadata service of
+            ovirt-ovn-metadata-agent at 169.254.169.254. false for networks
+            created before the attribute existed. See docs/specs/metadata.md.
         mtu:
           type: integer
           description: The MTU of the network, or the configured DHCP MTU when none is set.
@@ -1143,6 +1149,13 @@ components:
         port_security_enabled:
           type: boolean
           default: false
+        ovn_metadata_enabled:
+          type: boolean
+          description: |
+            Turns the metadata service on or off. Not allowed together with
+            a physical network (400). When left out: unchanged on update, the
+            provider's `ovn-metadata-enabled-default` on create (false for a
+            network with a physical network).
         provider:network_type:
           type: string
           enum: [flat, vlan]

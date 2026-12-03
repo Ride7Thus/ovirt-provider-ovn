@@ -23,6 +23,7 @@ import constants as ovnconst
 from ovirt_provider_config_common import dhcp_mtu
 from ovirt_provider_config_common import tenant_id
 from ovirt_provider_config_common import max_allowed_mtu
+import neutron.metadata as metadata
 from neutron.mappers.base import Mapper
 from neutron.mappers.base import RestDataError
 
@@ -40,6 +41,7 @@ class NetworkMapper(Mapper):
     REST_PROVIDER_PHYSICAL_NETWORK = 'provider:physical_network'
     REST_PROVIDER_SEGMENTATION_ID = 'provider:segmentation_id'
     REST_PORT_SECURITY_ENABLED = 'port_security_enabled'
+    REST_OVN_METADATA_ENABLED = 'ovn_metadata_enabled'
 
     OVN_MTU = 'mtu'
     OVN_NETWORK_NAME = 'ovirt_network_name'
@@ -65,6 +67,9 @@ class NetworkMapper(Mapper):
         port_security = rest_network_data.get(
             NetworkMapper.REST_PORT_SECURITY_ENABLED
         )
+        ovn_metadata = rest_network_data.get(
+            NetworkMapper.REST_OVN_METADATA_ENABLED
+        )
         if network_id:
             return func(
                 wrapped_self,
@@ -74,6 +79,7 @@ class NetworkMapper(Mapper):
                 vlan=provider_segmentation_id,
                 mtu=mtu,
                 port_security_enabled=port_security,
+                ovn_metadata_enabled=ovn_metadata,
             )
         return func(
             wrapped_self,
@@ -82,6 +88,7 @@ class NetworkMapper(Mapper):
             vlan=provider_segmentation_id,
             mtu=mtu,
             port_security_enabled=port_security,
+            ovn_metadata_enabled=ovn_metadata,
         )
 
     @staticmethod
@@ -101,6 +108,10 @@ class NetworkMapper(Mapper):
                         NetworkMapper.OVN_NETWORK_PORT_SECURITY, False
                     )
                 )
+            ),
+            # A network created before the flag existed has it off
+            NetworkMapper.REST_OVN_METADATA_ENABLED: Mapper._str2bool(
+                str(ls.external_ids.get(metadata.OVN_METADATA_ENABLED, False))
             ),
         }
         result[NetworkMapper.REST_MTU] = int(
@@ -147,6 +158,10 @@ class NetworkMapper(Mapper):
         Mapper._boolean_or_exception(
             NetworkMapper.REST_PORT_SECURITY_ENABLED,
             rest_data.get(NetworkMapper.REST_PORT_SECURITY_ENABLED, False),
+        )
+        Mapper._boolean_or_exception(
+            NetworkMapper.REST_OVN_METADATA_ENABLED,
+            rest_data.get(NetworkMapper.REST_OVN_METADATA_ENABLED, False),
         )
         NetworkMapper._validate_rest_input_provider_network(rest_data)
         NetworkMapper._validate_rest_input_max_mtu(

@@ -110,6 +110,10 @@ DEFAULT_AUTH_TOKEN_VALIDATION_CACHE = 60
 CONFIG_SECTION_NETWORK = 'NETWORK'
 KEY_NETWORK_PORT_SECURITY_ENABLED = 'port-security-enabled-default'
 DEFAULT_NETWORK_PORT_SECURITY_ENABLED = False
+
+CONFIG_SECTION_METADATA = 'METADATA'
+KEY_OVN_METADATA_ENABLED_DEFAULT = 'ovn-metadata-enabled-default'
+DEFAULT_OVN_METADATA_ENABLED = False
 # Comma separated OVN chassis names hosting the routers' external gateway
 # ports, the first one having the highest priority.
 KEY_NETWORK_GATEWAY_CHASSIS = 'ovn-gateway-chassis'

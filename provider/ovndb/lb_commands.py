@@ -174,6 +174,7 @@ class IdlTopology(lb_render.Topology):
             if _col(lsp, 'type', '') in (
                 ovnconst.LSP_TYPE_ROUTER,
                 ovnconst.LSP_TYPE_LOCALNET,
+                ovnconst.LSP_TYPE_LOCALPORT,
             ):
                 continue
             if OVN_LB_HM_PORT in _external_ids(lsp):

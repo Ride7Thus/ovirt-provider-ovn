@@ -32,6 +32,7 @@ from netaddr import IPNetwork
 import constants as ovnconst
 import neutron.ip as ip_utils
 import neutron.mappers.load_balancers as lbm
+import neutron.metadata as metadata
 import ovn_connection
 from handlers.base_handler import BadRequestError
 from handlers.base_handler import ConflictError
@@ -446,6 +447,10 @@ class LoadBalancersApi(NeutronApiBase):
         try:
             if port_id:
                 port = self.ovn_north.get_lsp(lsp_id=port_id)
+                if metadata.is_metadata_port(port):
+                    raise ElementNotFoundError(
+                        f'Port {port_id} does not exist'
+                    )
                 ls = self._get_port_network(port)
                 subnet = self._get_dhcp(port, ls)
             elif subnet_id:

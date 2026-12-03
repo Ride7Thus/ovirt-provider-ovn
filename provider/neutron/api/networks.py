@@ -26,7 +26,11 @@ from neutron.mappers.networks import NetworkMapper
 from neutron.mappers.networks import Network
 from neutron.mappers.base import RestDataError
 from neutron.mappers.subnets import SubnetMapper
+from ovirt_provider_config_common import default_ovn_metadata_enabled
 from ovirt_provider_config_common import default_port_security_enabled
+import neutron.metadata as metadata
+from neutron.api.metadata import is_metadata_enabled
+from neutron.api.metadata import validate_metadata_flag
 from neutron.api.base import NeutronApiBase
 
 
@@ -60,7 +64,14 @@ class NetworksApi(NeutronApiBase):
         vlan=None,
         mtu=None,
         port_security_enabled=None,
+        ovn_metadata_enabled=None,
     ):
+        validate_metadata_flag(ovn_metadata_enabled, bool(localnet), name)
+        if ovn_metadata_enabled is None:
+            # The default does not apply to an external network
+            ovn_metadata_enabled = (
+                default_ovn_metadata_enabled() and not localnet
+            )
         with self.tx_manager.transaction() as tx:
             if localnet:
                 network_id = self._add_localnet_network(
@@ -73,12 +84,22 @@ class NetworksApi(NeutronApiBase):
                 )
             else:
                 network_id = self._create_network(
-                    name, tx, mtu, port_security_enabled
+                    name, tx, mtu, port_security_enabled, ovn_metadata_enabled
                 )
         return self._get_network(self.ovn_north.get_ls(ls_id=network_id))
 
-    def _create_network(self, name, transaction, mtu=None, port_security=None):
-        external_ids_dict = {NetworkMapper.OVN_NETWORK_NAME: name}
+    def _create_network(
+        self,
+        name,
+        transaction,
+        mtu=None,
+        port_security=None,
+        ovn_metadata=False,
+    ):
+        external_ids_dict = {
+            NetworkMapper.OVN_NETWORK_NAME: name,
+            metadata.OVN_METADATA_ENABLED: str(bool(ovn_metadata)),
+        }
         if mtu is not None:
             external_ids_dict[NetworkMapper.OVN_MTU] = str(mtu)
         external_ids_dict[NetworkMapper.OVN_NETWORK_PORT_SECURITY] = str(
@@ -125,16 +146,42 @@ class NetworksApi(NeutronApiBase):
         vlan=None,
         mtu=None,
         port_security_enabled=None,
+        ovn_metadata_enabled=None,
     ):
+        # An update replaces the physical network: without localnet the
+        # network stops being external.
+        validate_metadata_flag(
+            (
+                ovn_metadata_enabled
+                if ovn_metadata_enabled is not None
+                else is_metadata_enabled(
+                    self.ovn_north.get_ls(ls_id=network_id)
+                )
+            ),
+            bool(localnet),
+            network_id,
+        )
         with self.tx_manager.transaction() as tx:
             self._update_network_data(
-                network_id, name, mtu, port_security_enabled, tx
+                network_id,
+                name,
+                mtu,
+                port_security_enabled,
+                tx,
+                ovn_metadata=ovn_metadata_enabled,
             )
             self._update_localnet_on_network(network_id, localnet, vlan, tx)
+        self.sync_metadata(network_id)
         return self.get_network(network_id)
 
     def _update_network_data(
-        self, network_id, name, mtu, port_security, transaction
+        self,
+        network_id,
+        name,
+        mtu,
+        port_security,
+        transaction,
+        ovn_metadata=None,
     ):
         current_external_ids = self.ovn_north.get_ls(
             ls_id=network_id
@@ -149,6 +196,10 @@ class NetworksApi(NeutronApiBase):
         if port_security is not None:
             relevant_external_ids[NetworkMapper.OVN_NETWORK_PORT_SECURITY] = (
                 str(port_security)
+            )
+        if ovn_metadata is not None:
+            relevant_external_ids[metadata.OVN_METADATA_ENABLED] = str(
+                ovn_metadata
             )
         new_external_ids = self._generate_external_ids(
             current_external_ids, **relevant_external_ids
@@ -258,8 +309,11 @@ class NetworksApi(NeutronApiBase):
         network = self.ovn_north.get_ls(ls_id=network_id)
         if not network:
             raise RestDataError('Network %s does not exist' % network_id)
+        # The metadata port goes with the logical switch
         validate.network_has_no_ports(
-            network_id, network.ports, self._get_localnet_lsp(network)
+            network_id,
+            [p for p in network.ports if not metadata.is_metadata_port(p)],
+            self._get_localnet_lsp(network),
         )
         self._validate_network_not_used_by_load_balancers(network_id)
 
