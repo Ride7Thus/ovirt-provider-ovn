@@ -145,6 +145,21 @@ to OVN.
 
 
 %changelog
+* Sat Dec 26 2026 Ride7Thus <dred924@gmail.com> - 1.4.0-1
+- Schedule router gateways on the OVN gateway chassis
+  (ovn-gateway-scheduler static, leastloaded or chance;
+  ovn-gateway-chassis-max, ovn-gateway-reschedule-interval)
+- Bind router gateways through HA chassis groups
+  (ovn-gateway-binding=ha_chassis_group)
+- Distribute floating IPs on the chassis of the VM on provider networks
+  (ovn-distributed-floating-ip)
+- Announce floating IPs to ovn-bgp-agent (ovn-gateway-nat-addresses) and
+  warn about router ports with the legacy "lrp" name prefix
+- Let clients on the VIP's subnet and backends reach a load balancer VIP
+- Test draining and deleting load balancer members with traffic
+- Attach the RPMs built by CI to the GitHub release of a tag and publish
+  the provider image as ghcr.io/ride7thus/ovirt-provider-ovn
+
 * Fri Dec 04 2026 Ride7Thus <dred924@gmail.com> - 1.3.1-1
 - Do not commit the OVN transaction of a failed request
 - Write router interfaces, gateways and router deletion in one transaction
