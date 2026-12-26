@@ -1,4 +1,6 @@
-# Standalone ovirt-provider-ovn image.
+# Standalone ovirt-provider-ovn image (linux/amd64). The image workflow
+# (.github/workflows/image.yml) publishes it as
+# ghcr.io/<owner>/ovirt-provider-ovn:<release tag>, :latest and :master.
 #
 # Build:  docker build -t ovirt-provider-ovn .
 # Run:    docker run -d -p 9696:9696 -p 35357:35357 -p 9876:9876 \
@@ -10,7 +12,9 @@
 # written to the container's stdout.
 ARG BASE_IMAGE=quay.io/centos/centos:stream10
 FROM ${BASE_IMAGE}
-LABEL maintainer="devel@ovirt.org" purpose="ovirt_provider_ovn"
+LABEL org.opencontainers.image.title="ovirt-provider-ovn" \
+      org.opencontainers.image.description="oVirt external network provider for OVN: Neutron, Keystone and Octavia APIs on the OVN northbound database" \
+      org.opencontainers.image.licenses="GPL-2.0-or-later"
 
 ARG COPR_CHROOT=centos-stream-10-x86_64
 
