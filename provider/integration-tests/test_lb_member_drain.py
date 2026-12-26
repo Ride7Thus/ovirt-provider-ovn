@@ -23,10 +23,13 @@ a delay, then DELETE (docs/specs/nlb.md, "Member").
 
 The traffic goes through the data plane of the controller container: two
 backends in IP namespaces on the VIP's subnet, and a client on another
-subnet of the same router (a client on the VIP's own subnet does not reach
-the VIP, see BACKLOG.md). A backend answers every line it receives with
+subnet of the same router. A backend answers every line it receives with
 its name. The client keeps one TCP connection open and logs every answer;
 short connections show where new connections go.
+
+A second client on the VIP's own subnet, and a backend itself, reach both
+backends through the VIP: the VIP port has the 'unknown' address, so the
+router answers ARP for the VIP (docs/specs/nlb.md, "The VIP port").
 
 Also checks what such services rely on: the provider never sets
 options:ct_flush on the Load_Balancer rows, which would make OVN flush the
@@ -64,6 +67,7 @@ VIP = '10.70.0.100'
 SERVICE_PORT = 8080
 BACKENDS = {'drb1': '10.70.0.11', 'drb2': '10.70.0.12'}
 CLIENT = ('drcl', '10.71.0.20')
+LOCAL_CLIENT = ('drsc', '10.70.0.30')
 NEW_CONNECTIONS = 20
 SETTLE_SECONDS = 3
 
@@ -234,7 +238,8 @@ def ports(subnet, client_subnet):
     with contextlib.ExitStack() as stack:
         plugged = {}
         points = [
-            (name, ip, subnet, CIDR, GATEWAY) for name, ip in BACKENDS.items()
+            (name, ip, subnet, CIDR, GATEWAY)
+            for name, ip in list(BACKENDS.items()) + [LOCAL_CLIENT]
         ] + [CLIENT + (client_subnet, CLIENT_CIDR, CLIENT_GATEWAY)]
         for name, ip, on_subnet, cidr, gateway in points:
             port = stack.enter_context(
@@ -379,10 +384,10 @@ def _answers():
     return _controller(f'cat {CLIENT_LOG} 2>/dev/null ; true').splitlines()
 
 
-def _new_connections():
+def _new_connections(client=CLIENT[0]):
     return set(
         _controller(
-            f'ip netns exec {CLIENT[0]} python3 {PROBE} {VIP} '
+            f'ip netns exec {client} python3 {PROBE} {VIP} '
             f'{SERVICE_PORT} {NEW_CONNECTIONS}'
         ).split()
     )
@@ -426,6 +431,14 @@ def test_drain_then_delete(pool, members, long_connection, drain):
     count = len(long_connection())
     assert _answers_after(long_connection, count) == {f'ok {served}'}
     assert _new_connections() == {other}
+
+
+@pytest.mark.parametrize(
+    'client', [LOCAL_CLIENT[0], 'drb1'], ids=['vip_subnet', 'backend']
+)
+def test_vip_reached_from_its_subnet(members, client):
+    reached = _wait_for(lambda: _new_connections(client) == set(BACKENDS))
+    assert reached, _new_connections(client)
 
 
 def test_provider_never_flushes_connections(pool, members):

@@ -184,6 +184,33 @@ Rows carry `ovirt_lb_id` and `ovirt_lb_protocol` in `external_ids`.
 * `DELETE` answers 400 while listeners or pools exist (as Octavia), unless
   `?cascade=true`.
 
+#### The VIP port
+The VIP port is never bound. Its addresses are `"<MAC> <VIP>"` and
+`unknown`:
+* `"<MAC> <VIP>"` keeps the VIP out of the dynamic addresses ovn-northd
+  hands out, and gives routers the MAC of the VIP (`lr_in_arp_resolve`),
+  which a floating IP of the VIP needs;
+* `unknown` makes ovn-northd add no ARP responder for the port. A client
+  on the VIP's subnet then gets the MAC of the subnet's router: the switch
+  sends ARP requests for the VIP of a load balancer attached to the router
+  to the router port, and the router answers them. After the switch's
+  load balancer translated the destination to a backend, the packet goes
+  to the router, which routes it back to the backend. With the VIP port's
+  MAC in the ARP reply, the switch would deliver the translated packet to
+  the unbound VIP port, where it is dropped (`ovn-trace`: `ct_lb_mark`,
+  then `output to <VIP port>`). Empty addresses would avoid the ARP
+  responder as well, but then ovn-northd could give the VIP to another
+  port.
+
+A user's port used as VIP (`vip_port_id`) gets `unknown` and loses it again
+when the load balancer is deleted. VIP ports of earlier versions get it at
+startup (`NeutronApi.sync_load_balancer_vip_ports()`, run by
+`neutron/startup_sync.py`). The port API does not show `unknown`: it reads
+the first address only.
+
+So the VIP subnet needs a router for clients on it, as for every other
+client: without one nobody answers ARP for the VIP.
+
 ### Listener
 * `protocol` TCP, UDP or SCTP; HTTP, HTTPS, TERMINATED_HTTPS and PROMETHEUS
   answer 400. A protocol and port can be used once per load balancer; TCP
@@ -412,13 +439,14 @@ sorting parameters are ignored.
   member through `ct_lb_mark` in its own switch.
 * Integration test with traffic: `provider/integration-tests/
   test_lb_member_drain.py` (draining and deleting a member, no
-  `ct_flush`, member `tags` filter, ports by `device_id`), with backends
-  and a client in IP namespaces of the controller container.
+  `ct_flush`, member `tags` filter, ports by `device_id`, the VIP reached
+  from its own subnet and from a backend), with backends and clients in IP
+  namespaces of the controller container.
 
 ## Not done yet
 * Integration tests with traffic for the rest: health checks taking a
   backend out, floating IPs on VIPs, UDP; Ansible `openstack.cloud.lb_*`.
-* A client on the VIP's own subnet does not reach the VIP (see
+* A VIP subnet without a router: no client reaches the VIP (see
   `BACKLOG.md`).
 * Tests on the OVN versions shipped for el8 and el9.
 * `SOURCE_IP` (`selection_fields=ip_src`), `allowed_cidrs` (an ACL on the

@@ -27,14 +27,12 @@ To fix:
 The Octavia v2 API is served on `[PROVIDER] octavia-port` (design and
 behavior in `docs/specs/nlb.md`). Missing:
 
-- A client on the VIP's own subnet does not reach the VIP. Its ARP request
-  is answered with the MAC of the VIP port; the switch's load balancer
-  translates the destination address to a backend, but the L2 lookup still
-  sends the packet to the unbound VIP port, where it is dropped
-  (`ovn-trace`: `ct_lb_mark`, then `output to <VIP port>`). Clients on
-  another subnet of the VIP subnet's router, and floating IPs on the VIP,
-  work. Found while writing `test_lb_member_drain.py`, which therefore puts
-  its client on a routed subnet.
+- A load balancer whose VIP subnet has no router is reachable by no
+  client: nobody answers ARP for the VIP, as the VIP port has the
+  `unknown` address so that clients on a routed VIP subnet get the
+  router's MAC (`docs/specs/nlb.md`, "The VIP port"). Members must be on
+  the VIP subnet then, so the case is of little use; refusing it, or
+  documenting it in the API, is open.
 - Traffic tests for the rest of the load balancer: health checks taking a
   backend out, floating IPs on VIPs, UDP, the Ansible
   `openstack.cloud.lb_*` modules. Draining and deleting members is covered

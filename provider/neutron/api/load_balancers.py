@@ -23,6 +23,15 @@ port, see neutron.mappers.load_balancers. Every request reads the model,
 changes it in memory, validates it against the network topology and then,
 in one transaction, writes it back and lets LbSyncCommand bring the OVN
 Load_Balancer rows in line with it.
+
+The VIP port is never bound, but its 'MAC address' entry keeps the VIP
+out of the dynamic addresses ovn-northd hands out and gives routers the
+MAC of a floating IP's VIP. It also gets the 'unknown' address: northd
+then adds no ARP responder for the port, so a client on the VIP's subnet
+is answered by the router of the subnet, to whose MAC the switch can
+deliver the packet after the load balancer translated its destination.
+With the VIP's MAC the switch would deliver it to the unbound VIP port
+(docs/specs/nlb.md, "The VIP port").
 """
 from __future__ import absolute_import
 
@@ -576,10 +585,42 @@ class LoadBalancersApi(NeutronApiBase):
         self.ovn_north.add_floatingip(
             model['vip_port_id'],
             model['vip_network_id'],
-            addresses=[f'{mac} {model["vip_address"]}'],
+            addresses=[
+                f'{mac} {model["vip_address"]}',
+                ovnconst.LSP_ADDRESS_TYPE_UNKNOWN,
+            ],
             external_ids=external_ids,
             transaction=tx,
         )
+
+    def _set_vip_port_unknown_address(self, port, present, tx):
+        """Add or remove the 'unknown' address of a VIP port."""
+        command = self.idl.db_add if present else self.idl.db_remove
+        tx.add(
+            command(
+                ovnconst.TABLE_LSP,
+                port.uuid,
+                ovnconst.ROW_LSP_ADDRESSES,
+                ovnconst.LSP_ADDRESS_TYPE_UNKNOWN,
+            )
+        )
+
+    def sync_load_balancer_vip_ports(self):
+        """
+        Give the VIP ports created before 'unknown' was set it; run once
+        at startup. Returns the names of the changed ports.
+        """
+        missing = [
+            lsp
+            for lsp in self._list_lb_vip_lsps()
+            if ovnconst.LSP_ADDRESS_TYPE_UNKNOWN not in lsp.addresses
+        ]
+        if not missing:
+            return []
+        with self.tx_manager.transaction() as tx:
+            for lsp in missing:
+                self._set_vip_port_unknown_address(lsp, True, tx)
+        return sorted(str(lsp.name) for lsp in missing)
 
     def _vip_port_floatingips(self, port_name):
         return [
@@ -596,6 +637,7 @@ class LoadBalancersApi(NeutronApiBase):
         """
         for fip in self._vip_port_floatingips(port.name):
             self._remove_floatingip_nat(fip, tx)
+        self._set_vip_port_unknown_address(port, True, tx)
         tx.add(
             self.idl.db_set(
                 ovnconst.TABLE_LSP,
@@ -619,6 +661,7 @@ class LoadBalancersApi(NeutronApiBase):
                     if_exists=True,
                 )
             )
+        self._set_vip_port_unknown_address(port, False, tx)
         port_ip = ip_utils.get_port_ip(port)
         for fip in self._vip_port_floatingips(port.name):
             router_id = fip.external_ids.get(
