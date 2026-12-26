@@ -221,6 +221,39 @@ Rows carry `ovirt_lb_id` and `ovirt_lb_protocol` in `external_ids`.
   with the address and port of an existing one keeps its id and gets the
   given updatable attributes, the others are created, the rest deleted.
 * Address and port can not be updated (as Octavia).
+* `tags` are stored and returned; `GET .../members?tags=a,b` lists the
+  members that have all the tags, `tags-any=a,b` those with any of them.
+
+#### Taking a member out of service (draining)
+`admin_state_up: false` or `weight: 0` removes the member's address from
+the backends of the `Load_Balancer` rows; the member itself, its health
+check mapping and its status stay. In OVN:
+* Connections opened before keep their backend: their conntrack entry,
+  created by `ct_lb_mark`, keeps translating the VIP to it.
+* New connections go only to the remaining backends.
+* `DELETE` of the member changes the rows the same way, so connections
+  that are still open keep working after it too; they end when the client
+  or the backend closes them, or when the backend VM goes away.
+
+The provider never sets `options:ct_flush` on the rows (off by default in
+the OVN versions that have it, 24.03 among them). With `ct_flush=true`
+ovn-controller flushes the conntrack entries of removed backends, and open
+connections are reset as soon as the member is disabled. Options set by
+others on the rows are kept, `ct_flush` included.
+
+So an external service can drain a member with `admin_state_up: false`,
+wait, then delete it, as ovirt-autoscaling does. To find the address of a
+VM for a member, it can list `GET /v2.0/ports?device_id=<vNIC id>`: the
+oVirt engine creates the port of a vNIC with the vNIC id as `device_id`
+(`BaseNetworkProviderProxy.createNewPortForAllocate()`), and `fixed_ips`
+hold the address.
+
+`provider/integration-tests/test_lb_member_drain.py` checks this with
+traffic: a long-lived connection keeps its backend after the member is
+disabled (or its weight set to 0) and after it is deleted, while new
+connections reach only the other backend. Without `ct_flush` checked
+on OVN 24.03.10 (OVS 3.3, userspace datapath); with `ct_flush=true` the
+long-lived connection was reset when the member was disabled.
 
 ### Attachment to switches and routers
 OVN applies a `Load_Balancer` of a logical switch to traffic entering the
@@ -377,10 +410,16 @@ sorting parameters are ignored.
   checks, cascade delete, member status from the southbound database, and
   `ovn-trace` of a client on another network of the router reaching a
   member through `ct_lb_mark` in its own switch.
+* Integration test with traffic: `provider/integration-tests/
+  test_lb_member_drain.py` (draining and deleting a member, no
+  `ct_flush`, member `tags` filter, ports by `device_id`), with backends
+  and a client in IP namespaces of the controller container.
 
 ## Not done yet
-* Integration tests in `provider/integration-tests/` (Ansible
-  `openstack.cloud.lb_*`) with traffic through the data plane setup.
+* Integration tests with traffic for the rest: health checks taking a
+  backend out, floating IPs on VIPs, UDP; Ansible `openstack.cloud.lb_*`.
+* A client on the VIP's own subnet does not reach the VIP (see
+  `BACKLOG.md`).
 * Tests on the OVN versions shipped for el8 and el9.
 * `SOURCE_IP` (`selection_fields=ip_src`), `allowed_cidrs` (an ACL on the
   VIP), SCTP and IPv6 health monitors, pagination.

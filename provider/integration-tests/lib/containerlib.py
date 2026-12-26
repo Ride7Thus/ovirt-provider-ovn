@@ -101,6 +101,20 @@ def reconfigure_interface(container_name, target_namespace, interface_name):
         subprocess.call(command)
 
 
+def run_in_container(container_name, script, stdin=None):
+    """
+    Run a bash script in the container, with stdin as its input; returns
+    its output and raises CalledProcessError when it fails.
+    """
+    return subprocess.run(
+        [CONTAINER_CLI, 'exec', '-i', container_name, 'bash', '-c', script],
+        input=stdin,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+
 def ovn_nbctl(*args):
     """Run ovn-nbctl inside the provider container, which hosts the NB DB."""
     command = [

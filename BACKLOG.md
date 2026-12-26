@@ -27,9 +27,18 @@ To fix:
 The Octavia v2 API is served on `[PROVIDER] octavia-port` (design and
 behavior in `docs/specs/nlb.md`). Missing:
 
-- Integration tests in `provider/integration-tests/` with the Ansible
-  `openstack.cloud.lb_*` modules and traffic through the data plane. So far
-  it was tested by hand against OVN 24.03 only.
+- A client on the VIP's own subnet does not reach the VIP. Its ARP request
+  is answered with the MAC of the VIP port; the switch's load balancer
+  translates the destination address to a backend, but the L2 lookup still
+  sends the packet to the unbound VIP port, where it is dropped
+  (`ovn-trace`: `ct_lb_mark`, then `output to <VIP port>`). Clients on
+  another subnet of the VIP subnet's router, and floating IPs on the VIP,
+  work. Found while writing `test_lb_member_drain.py`, which therefore puts
+  its client on a routed subnet.
+- Traffic tests for the rest of the load balancer: health checks taking a
+  backend out, floating IPs on VIPs, UDP, the Ansible
+  `openstack.cloud.lb_*` modules. Draining and deleting members is covered
+  by `provider/integration-tests/test_lb_member_drain.py`.
 - A run against the OVN versions shipped for el8 and el9.
 - `SOURCE_IP` (`selection_fields=ip_src`), `allowed_cidrs` (an ACL on the
   VIP), SCTP and IPv6 health monitors, pagination of list requests.

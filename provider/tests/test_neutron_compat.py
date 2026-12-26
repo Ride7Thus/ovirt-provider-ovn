@@ -172,6 +172,14 @@ class TestFilters(object):
         filtered = filter_query_results(PORTS, {'id': ['b']})
         assert [p['id'] for p in filtered] == ['b']
 
+    def test_port_of_a_vnic_by_device_id(self):
+        ports = [dict(p, device_id=f'nic-{p["id"]}') for p in PORTS]
+        filtered = filter_query_results(ports, {'device_id': ['nic-c']})
+        assert filtered == [ports[2]]
+        assert filtered[0]['fixed_ips'] == [
+            {'ip_address': '10.1.0.5', 'subnet_id': 's2'}
+        ]
+
     def test_default_security_group_by_any_spelling(self):
         groups = [
             {'name': 'Default', 'security_group_rules': []},
