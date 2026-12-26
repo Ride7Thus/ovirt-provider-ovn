@@ -1,7 +1,6 @@
 # Gateway chassis scheduling, HA chassis groups and distributed floating IPs
 
-Status: part 1 of "Delivery" (`leastloaded` and `chance`) implemented;
-parts 2 and 3 proposed.
+Status: implemented, all three parts of "Delivery".
 
 ## Motivation
 
@@ -171,24 +170,35 @@ One `HA_Chassis_Group` per router, referenced by its gateway port's
 - The port's `gateway_chassis` stays empty. ovn-northd uses only the group
   when both are set and logs a warning, so a conversion clears one in the
   same transaction that sets the other.
-- Created in the request transaction that creates the gateway
-  (`ha_chassis_group_add(name, may_exist=True, external_ids=...)`), and
-  filled and referenced from the new port in the same transaction: the
-  command is passed as `hcg_id` to `ha_chassis_group_add_chassis()` (the
-  API's `lookup()` resolves a command to its row) and as the value of
-  `db_set` (`idlutils.db_replace_record()`), so the uuid of the new group
-  is not needed before the commit. `ha_chassis_group_add_chassis()` updates
-  the priority of a chassis already in the group.
+- Created, filled and referenced from the port by one command of our own,
+  `SetHaChassisGroupCommand` (`provider/ovndb/ha_chassis_group_command.py`),
+  in the request transaction that creates the gateway. It looks the group
+  up by name among the rows the transaction sees and creates it if there is
+  none, so it works for a port inserted by the same transaction, and the
+  uuid of a new group is not needed before the commit. Like the
+  `Gateway_Chassis` command, it sets exactly the given chassis: it removes
+  the others, updates priorities and adds the missing ones; it verifies the
+  group's `ha_chassis` and the port's `gateway_chassis`. A chain of
+  ovsdbapp commands (`ha_chassis_group_add`, `..._add_chassis`, `db_set`)
+  could not remove the chassis that are no longer chosen in the same
+  command.
 - When the gateway moves to another network (`update_router()`), the
   existing group is reused and its chassis are replaced in the same
   transaction, as the physical network and so the eligible chassis may
   differ.
 - `HA_Chassis_Group` is a root table: OVSDB does not delete it when it is no
-  longer referenced. The group is deleted in the transaction that removes
-  the gateway (`_remove_lr_gw_port()`) or the router (`delete_router()`).
-- Uses `ha_chassis_group_add`, `ha_chassis_group_add_chassis`,
-  `ha_chassis_group_del_chassis`, `ha_chassis_group_del` of ovsdbapp, all
-  in 2.10.
+  longer referenced. The group is deleted, with ovsdbapp's
+  `ha_chassis_group_del`, in the transaction that removes the gateway
+  (`_remove_lr_gw_port()`) or the router (`delete_router()`).
+- For that, router ports are deleted by `DelLrpCommand` instead of
+  ovsdbapp's `lrp_del`. `Logical_Router_Port` is not a root table:
+  python-ovs sends nothing for a deleted row of it, and ovsdb-server deletes
+  it by garbage collection only after checking the references, so the port
+  would still reference the group and the transaction fail ("referential
+  integrity violation"; seen live, not by unit tests). `DelLrpCommand`
+  removes the port from its router and clears its `ha_chassis_group`
+  without deleting the row in the IDL. For a port without a group it sends
+  the same update as `lrp_del`.
 
 ## Ownership
 
@@ -327,9 +337,8 @@ When it runs:
   The loss and return of the Southbound DB are logged once each, not on
   every run.
 
-In the first PR (see "Delivery"), the first run of the periodic thread is
-the startup run, and the thread is started only with a scheduler other
-than `static`; the second PR adds the startup run for the other options.
+The startup run is the first run of the reconciliation thread; with all
+three options at their defaults the thread stops after it.
 
 Reacting to `Chassis` events of the SB IDL (ovsdbapp `RowEvent`) would make
 rescheduling faster. It is left out: the periodic run is simpler, covers the
@@ -366,6 +375,7 @@ gateway chassis or the NAT mode (Neutron's OVN driver does not either).
 | `provider/neutron/api/routers.py`, `router_interfaces.py` | group deletion with the gateway or the router |
 | `provider/neutron/mappers/floating_ips.py` | `OVN_FLOATINGIP_EXTERNAL_MAC = 'ovirt_floatingip_external_mac'` |
 | `provider/ovndb/ovn_north.py` | binding in both models with the marker; removal of single chassis; group lookup and deletion; NAT update |
+| `provider/ovndb/gateway_chassis_command.py`, `ha_chassis_group_command.py` (new) | writing exactly a binding in either model, clearing the other one; deleting a router port so that its group can go in the same transaction |
 | `provider/neutron/ip.py` | `random_unique_mac()` also avoids NAT `external_mac`s |
 | `provider/ovirt_provider_ovn.py` | the startup run and the periodic thread |
 | `README.adoc`, `provider/ovirt-provider-ovn.conf` | options, enabling a gateway node, the bridge mapping requirement of distributed floating IPs, moving existing installations |
