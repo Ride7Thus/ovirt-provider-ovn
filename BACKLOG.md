@@ -68,10 +68,10 @@ Not planned for now:
 
 ## Gateway chassis scheduling: what is left
 
-`ovn-gateway-scheduler` (`leastloaded`, `chance`) and
-`ovn-gateway-binding=ha_chassis_group` are implemented as the first two
-parts of `docs/specs/gateway_scheduler.md`. Planned next:
-`ovn-distributed-floating-ip`. Not planned yet:
+`docs/specs/gateway_scheduler.md` is implemented:
+`ovn-gateway-scheduler` (`leastloaded`, `chance`),
+`ovn-gateway-binding=ha_chassis_group` and `ovn-distributed-floating-ip`.
+Not planned yet:
 
 - Router `availability_zone_hints` and the `availability-zones=` item of
   `ovn-cms-options`: they need API and contract changes.
@@ -82,6 +82,12 @@ parts of `docs/specs/gateway_scheduler.md`. Planned next:
   `ovn-gateway-chassis-max` chassis.
 - With `static`, a changed `ovn-gateway-chassis` does not reach existing
   bindings.
+- Distributed floating IPs of VM ports that are down stay distributed;
+  Neutron centralizes them until the port is up again.
+- The warning about a chassis without the bridge mapping of a distributed
+  floating IP looks at `options:requested-chassis` of the VM port, set only
+  with `ovs-version-2.9=true`, not at the chassis the port is bound to in
+  the southbound `Port_Binding`, which the southbound IDL does not monitor.
 - Integration tests with more than one ovn-controller container; the
-  scheduler and the HA chassis groups are covered by unit tests and live
-  checks only.
+  scheduler, the HA chassis groups and distributed floating IPs are
+  covered by unit tests and live checks only.

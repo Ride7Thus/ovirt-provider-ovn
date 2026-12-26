@@ -34,6 +34,7 @@ from handlers.base_handler import BadRequestError
 from handlers.base_handler import ElementNotFoundError
 from ovirt_provider_config import GATEWAY_BINDING_HA_CHASSIS_GROUP
 from ovirt_provider_config import GATEWAY_SCHEDULER_STATIC
+from ovirt_provider_config_common import distributed_floating_ip
 from ovirt_provider_config_common import gateway_binding
 from ovirt_provider_config_common import gateway_chassis
 from ovirt_provider_config_common import gateway_chassis_max
@@ -389,17 +390,22 @@ class RouterGatewaysApi(NeutronApiBase):
         """
         Bring the gateway ports of the routers the provider owns in line
         with the binding model, the scheduler and the southbound chassis,
-        and delete the provider's HA_Chassis_Groups no port uses any more
+        delete the provider's HA_Chassis_Groups no port uses any more and
+        make the NAT entries of floating IPs distributed or centralized
         (docs/specs/gateway_scheduler.md, "Reconciliation"), in one
-        transaction. Returns the number of ports and groups changed, None
-        if a scheduler is configured but the southbound db is not
-        available, in which case only the binding model is applied.
+        transaction. Returns the number of ports, groups and NAT entries
+        changed, None if a scheduler is configured but the southbound db is
+        not available, in which case nothing is scheduled.
         """
         scheduler = gateway_scheduler()
         model = gateway_binding()
+        distributed = distributed_floating_ip()
         chassis_rows = None
-        if scheduler != GATEWAY_SCHEDULER_STATIC:
+        if scheduler != GATEWAY_SCHEDULER_STATIC or distributed:
             chassis_rows = ovn_connection.list_chassis()
+        scheduled_rows = (
+            chassis_rows if scheduler != GATEWAY_SCHEDULER_STATIC else None
+        )
         allowed = gateway_chassis()
         count = gateway_chassis_max()
         loads = gw_scheduler.compute_loads(
@@ -416,7 +422,7 @@ class RouterGatewaysApi(NeutronApiBase):
                 scheduler,
                 model,
                 lr,
-                chassis_rows,
+                scheduled_rows,
                 allowed,
                 count,
                 loads,
@@ -425,7 +431,10 @@ class RouterGatewaysApi(NeutronApiBase):
             if change:
                 changes.append(change)
         stale = self._stale_ha_chassis_groups(changes, model)
-        if changes or stale:
+        nat_changes = self._plan_floatingip_nats(
+            chassis_rows if distributed else None
+        )
+        if changes or stale or nat_changes:
             with self.tx_manager.transaction() as tx:
                 for change in changes:
                     self._write_binding(
@@ -440,10 +449,13 @@ class RouterGatewaysApi(NeutronApiBase):
                     self.ovn_north.delete_ha_chassis_group(
                         group.name, transaction=tx
                     )
+                for nat_change in nat_changes:
+                    self._write_floatingip_nat(nat_change, tx)
             self._log_gateway_changes(changes, stale, model)
+            self._log_floatingip_nat_changes(nat_changes)
         if scheduler != GATEWAY_SCHEDULER_STATIC and chassis_rows is None:
             return None
-        return len(changes) + len(stale)
+        return len(changes) + len(stale) + len(nat_changes)
 
     def _plan_gateway_port(
         self,

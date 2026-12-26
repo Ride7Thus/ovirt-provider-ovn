@@ -21,11 +21,12 @@ The background reconciliation of the gateway chassis
 
 A daemon thread runs NeutronApi.reconcile_gateway_chassis() once at
 startup, whatever the options: that run applies a changed
-`ovn-gateway-binding` to the existing routers, in both directions, and with
-the default options and no HA_Chassis_Group of the provider it writes
-nothing. When `ovn-gateway-scheduler` or `ovn-gateway-binding` is not at
-its default, the thread then runs it every
-`ovn-gateway-reschedule-interval` seconds (only at startup with 0).
+`ovn-gateway-binding` or `ovn-distributed-floating-ip` to the existing
+routers and floating IPs, in both directions, and with the default options
+and no HA_Chassis_Group or distributed NAT entry of the provider it writes
+nothing. When `ovn-gateway-scheduler`, `ovn-gateway-binding` or
+`ovn-distributed-floating-ip` is not at its default, the thread then runs it
+every `ovn-gateway-reschedule-interval` seconds (only at startup with 0).
 
 Each run holds the lock of the modifying API requests, so it never
 interleaves with one. A failed run is logged and the next one is tried at
@@ -40,6 +41,7 @@ import threading
 
 from ovirt_provider_config import DEFAULT_NETWORK_GATEWAY_BINDING
 from ovirt_provider_config import GATEWAY_SCHEDULER_STATIC
+from ovirt_provider_config_common import distributed_floating_ip
 from ovirt_provider_config_common import gateway_binding
 from ovirt_provider_config_common import gateway_chassis_max
 from ovirt_provider_config_common import gateway_reschedule_interval
@@ -106,6 +108,7 @@ def check_config():
     """
     scheduler = gateway_scheduler()
     gateway_binding()
+    distributed_floating_ip()
     gateway_chassis_max()
     gateway_reschedule_interval()
     if scheduler != GATEWAY_SCHEDULER_STATIC and not ovn_sb_remote():
@@ -121,6 +124,7 @@ def is_periodic():
     return (
         gateway_scheduler() != GATEWAY_SCHEDULER_STATIC
         or gateway_binding() != DEFAULT_NETWORK_GATEWAY_BINDING
+        or distributed_floating_ip()
     )
 
 

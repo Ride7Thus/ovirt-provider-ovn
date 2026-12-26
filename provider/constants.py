@@ -102,6 +102,9 @@ TABLE_ADDRESS_SET = 'Address_Set'
 EXTENSION_UPDATED = '2022-02-28T00:00:00-00:00'
 SUPPORTED_EXTENSIONS = [('Neutron Extra Route', 'extraroute')]
 
+TABLE_NAT = 'NAT'
+ROW_NAT_LOGICAL_PORT = 'logical_port'
+ROW_NAT_EXTERNAL_MAC = 'external_mac'
 NAT_SNAT = 'snat'
 NAT_DNAT = 'dnat'
 NAT_BOTH = 'dnat_and_snat'

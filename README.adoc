@@ -170,9 +170,26 @@ ovn-gateway-binding:: How the binding of a gateway port is stored in the
   router's. +
   _default:_ `gateway_chassis`
 
-ovn-gateway-reschedule-interval:: With a scheduler or with
-  `ovn-gateway-binding=ha_chassis_group`, the seconds between two checks of
-  the bindings; `0` checks them only at startup. +
+ovn-distributed-floating-ip:: `true` makes the floating IPs of external
+  networks with a physical network distributed: OVN does their NAT on the
+  chassis of the VM, so their traffic enters and leaves the physical
+  network there instead of crossing the gateway chassis, as in Neutron.
+  SNAT of the subnets stays on the gateway chassis. Every host running VMs
+  with floating IPs then needs the external network's physical network in
+  its `ovn-bridge-mappings`; otherwise the floating IP does not work while
+  the VM runs there. With `ovn-sb-remote` set the provider logs a warning
+  for a VM port requested on such a host (`binding:host_id`, which becomes
+  `options:requested-chassis` with `ovs-version-2.9=true`). Floating IPs
+  of external networks without a physical network and of load balancer
+  VIPs stay centralized. A distributed floating IP gets a MAC of its own,
+  kept for its lifetime. The existing floating IPs are changed at startup,
+  in both directions; NAT entries distributed by others are left alone. +
+  _default:_ `false`
+
+ovn-gateway-reschedule-interval:: With a scheduler,
+  `ovn-gateway-binding=ha_chassis_group` or
+  `ovn-distributed-floating-ip=true`, the seconds between two runs of the
+  reconciliation; `0` runs it only at startup. +
   _default:_ `60`
 
 ovn-gateway-nat-addresses:: Gives the switch port of every router gateway

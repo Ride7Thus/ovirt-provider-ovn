@@ -684,6 +684,10 @@ class OvnNorth(object):
     def list_nat(self, lr_id):
         return ovn_connection.execute(self.idl.lr_nat_list(lr_id))
 
+    def list_nats(self):
+        """The NAT entries of all routers."""
+        return list(self.idl.tables[ovnconst.TABLE_NAT].rows.values())
+
     @staticmethod
     def lrp_has_gateway_chassis(lrp):
         return bool(getattr(lrp, 'gateway_chassis', None)) or bool(

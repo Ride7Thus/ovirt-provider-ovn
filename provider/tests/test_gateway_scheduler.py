@@ -391,7 +391,7 @@ def make_api():
 
 
 def setup_router(api, port, physnet=None):
-    gw_lsp = SimpleNamespace(name=GW_LSP, type='', options={})
+    gw_lsp = SimpleNamespace(name=GW_LSP, type='', options={}, external_ids={})
     ports = [gw_lsp]
     if physnet:
         ports.append(
@@ -399,6 +399,7 @@ def setup_router(api, port, physnet=None):
                 name='localnet',
                 type=ovnconst.LSP_TYPE_LOCALNET,
                 options={ovnconst.LSP_OPTION_NETWORK_NAME: physnet},
+                external_ids={},
             )
         )
     network = SimpleNamespace(uuid='ext', ports=ports)
