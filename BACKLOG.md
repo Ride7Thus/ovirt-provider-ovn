@@ -65,3 +65,22 @@ Not planned for now:
   `NB_Global` `neutron:fip-distributed` flag. Needs its own spec.
 - Load balancer VIPs: the agent looks for Neutron's `ovn-lb-vip-<id>`
   ports, which the provider's load balancers do not have.
+
+## Gateway chassis scheduling: what is left
+
+`ovn-gateway-scheduler` (`leastloaded`, `chance`) is implemented as the
+first part of `docs/specs/gateway_scheduler.md`. Planned next, each in its
+own PR: `ovn-gateway-binding=ha_chassis_group` and
+`ovn-distributed-floating-ip`. Not planned yet:
+
+- Router `availability_zone_hints` and the `availability-zones=` item of
+  `ovn-cms-options`: they need API and contract changes.
+- Rescheduling on `Chassis` events of the southbound IDL instead of only
+  every `ovn-gateway-reschedule-interval` seconds.
+- Rebalancing of healthy bindings, e.g. after a chassis is added: today a
+  new chassis only fills up bindings with fewer than
+  `ovn-gateway-chassis-max` chassis.
+- With `static`, a changed `ovn-gateway-chassis` does not reach existing
+  bindings.
+- Integration tests with more than one ovn-controller container; the
+  scheduler is covered by unit tests and live checks only.

@@ -65,6 +65,9 @@ ROW_LRP_IPV6_RA_CONFIGS = 'ipv6_ra_configs'
 ROW_LRP_IPV6_ADDRESS_MODE = 'address_mode'
 ROW_LRP_IPV6_SEND_PERIODIC = 'send_periodic'
 ROW_LRP_IPV6_MTU = 'mtu'
+ROW_LRP_GATEWAY_CHASSIS = 'gateway_chassis'
+
+TABLE_GATEWAY_CHASSIS = 'Gateway_Chassis'
 
 LOCALNET_SWITCH_PORT_NAME = 'localnet_port'
 ROUTER_SWITCH_PORT_NAME = 'router_port'
