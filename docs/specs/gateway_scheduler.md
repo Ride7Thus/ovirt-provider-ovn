@@ -1,6 +1,7 @@
 # Gateway chassis scheduling, HA chassis groups and distributed floating IPs
 
-Status: proposed, not implemented.
+Status: part 1 of "Delivery" (`leastloaded` and `chance`) implemented;
+parts 2 and 3 proposed.
 
 ## Motivation
 
@@ -142,12 +143,18 @@ DB, as today.
 ### `gateway_chassis`
 
 As today: one `Gateway_Chassis` row per chassis in
-`Logical_Router_Port.gateway_chassis`, written by ovsdbapp's
-`lrp_set_gateway_chassis()`. Rows written by `leastloaded` and `chance` also
-get `external_ids:ovirt_gateway_scheduler=<scheduler>`; ovsdbapp does not set
-`external_ids` there, so this is a `db_set` on the row in the same
-transaction, or a small command of our own in `provider/ovndb/`. Rows of
-`static` get no marker, so the default writes stay as they are.
+`Logical_Router_Port.gateway_chassis`. `static` writes them with ovsdbapp's
+`lrp_set_gateway_chassis()` and no marker, so the default writes stay as
+they are. Rows written by `leastloaded` and `chance` also get
+`external_ids:ovirt_gateway_scheduler=<scheduler>`, which ovsdbapp can not
+set; they are written by a command of our own
+(`provider/ovndb/gateway_chassis_command.py`) that sets the port's binding
+to exactly the chosen chassis: it removes the others, updates priorities
+and adds the missing rows. New rows are named `<port>_<chassis>` as ovsdbapp
+names them (ovn-nbctl uses `<port>-<chassis>`), and existing rows are
+matched by chassis, not by name. The command verifies the port's
+`gateway_chassis` column, so a concurrent change by another client makes
+the transaction try again.
 
 ### `ha_chassis_group`
 
@@ -258,9 +265,12 @@ The callers stay where they are; what they write depends on the options:
 | `_add_floatingip_nat()`, from `add_floatingip()`/`update_floatingip()` | `logical_port` and `external_mac` when the floating IP is distributed |
 
 `_ensure_gateway_chassis()` commits on its own, outside the request
-transaction (as now). It and the reconciliation run hold a process-wide
-lock, so they never bind the same port twice; two binds of the same chassis
-to a port would fail on the unique index of `Gateway_Chassis.name`. New
+transaction (as now). It runs within a modifying request, and the
+reconciliation run holds the same lock that serializes the modifying
+Neutron and Octavia requests (`handlers.neutron._write_lock`), so they
+never bind the same port twice and a run never interleaves with a request;
+two binds of the same chassis to a port would fail on the unique index of
+`Gateway_Chassis.name`. New
 ports in `_bind_new_gateway_port()` are not visible to reconciliation before
 the commit and need no lock. Concurrent `add_router()` requests may pick the
 same chassis under `leastloaded`: the result is a little less balanced, not
@@ -268,7 +278,7 @@ wrong.
 
 ## Reconciliation
 
-`reconcile_gateways()` in `provider/neutron/api/router_gateways.py`; each
+`reconcile_gateway_chassis()` in `provider/neutron/api/router_gateways.py`; each
 run is one transaction, idempotent and computed from the committed state
 (IDL cache). Steps:
 
@@ -312,8 +322,14 @@ When it runs:
 - **Periodically**, every `ovn-gateway-reschedule-interval` seconds, when
   the interval is not `0` and at least one of `ovn-gateway-scheduler`,
   `ovn-gateway-binding`, `ovn-distributed-floating-ip` is not at its
-  default. A daemon thread started by `ovirt_provider_ovn.py`, stopped with
-  the servers in `serve()` (see `tests/test_stop_signals.py`).
+  default. A daemon thread (`provider/neutron/gateway_reconciler.py`)
+  started by `ovirt_provider_ovn.py` and stopped when `serve()` returns.
+  The loss and return of the Southbound DB are logged once each, not on
+  every run.
+
+In the first PR (see "Delivery"), the first run of the periodic thread is
+the startup run, and the thread is started only with a scheduler other
+than `static`; the second PR adds the startup run for the other options.
 
 Reacting to `Chassis` events of the SB IDL (ovsdbapp `RowEvent`) would make
 rescheduling faster. It is left out: the periodic run is simpler, covers the
@@ -345,7 +361,7 @@ gateway chassis or the NAT mode (Neutron's OVN driver does not either).
 | `provider/ovirt_provider_config.py`, `ovirt_provider_config_common.py` | the new options, their readers and validation |
 | `provider/ovn_connection.py` | `Chassis` in the SB IDL helper tables; `list_chassis()` returning `None` when the SB is unavailable or not synced, like `list_service_monitors()` |
 | `provider/neutron/gateway_scheduler.py` (new) | pure functions: parsing of `ovn-cms-options` and `ovn-bridge-mappings`, eligibility, loads, the three schedulers, ownership, the reconciliation plan per port (chassis to remove and add, model conversion) |
-| `provider/neutron/api/router_gateways.py` | the request paths above; `reconcile_gateways()` applying the plan |
+| `provider/neutron/api/router_gateways.py` | the request paths above; `reconcile_gateway_chassis()` applying the plan |
 | `provider/neutron/api/floating_ips.py` | distributed NAT entries, the floating IP's MAC, the floating IP step of reconciliation |
 | `provider/neutron/api/routers.py`, `router_interfaces.py` | group deletion with the gateway or the router |
 | `provider/neutron/mappers/floating_ips.py` | `OVN_FLOATINGIP_EXTERNAL_MAC = 'ovirt_floatingip_external_mac'` |
