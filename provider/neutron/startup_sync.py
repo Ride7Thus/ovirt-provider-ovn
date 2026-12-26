@@ -1,0 +1,72 @@
+# Copyright 2026 the ovirt-provider-ovn contributors
+#
+# This program is free software; you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation; either version 2 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program; if not, write to the Free Software
+# Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
+#
+# Refer to the README and COPYING files for full details of the license
+"""
+Work done once after startup on the existing NB contents, in a daemon
+thread so that the HTTP servers do not wait for the NB connection:
+
+- with `[NETWORK] ovn-gateway-nat-addresses`, the switch ports of existing
+  router gateways get `options:nat-addresses=router`
+  (NeutronApi.sync_gateway_nat_addresses());
+- router ports with the legacy 'lrp' name prefix are logged, as
+  ovn-bgp-agent can not handle them (docs/specs/bgp_agent.md).
+
+The run holds the lock of the modifying API requests, so it does not
+interleave with one. A failure is logged; the provider keeps serving.
+"""
+
+from __future__ import absolute_import
+
+import logging
+import threading
+
+
+def run(api_factory, lock):
+    """The startup work; never raises."""
+    try:
+        with lock:
+            api = api_factory()
+            changed = api.sync_gateway_nat_addresses()
+            legacy = api.list_legacy_router_ports()
+    except Exception:
+        logging.exception('Startup sync of the router gateways failed')
+        return
+    if changed:
+        logging.info(
+            'Set nat-addresses=router on the gateway switch ports %s',
+            ', '.join(changed),
+        )
+    for router_id, lrp_name in legacy:
+        logging.warning(
+            'Router %s: port %s has the legacy name prefix "lrp" instead of '
+            '"lrp-"; ovn-bgp-agent does not handle it, see '
+            'docs/specs/bgp_agent.md',
+            router_id,
+            lrp_name,
+        )
+
+
+def start(api_factory, lock):
+    """Run the startup work in a daemon thread; returns the thread."""
+    thread = threading.Thread(
+        target=run,
+        args=(api_factory, lock),
+        name='startup-sync',
+        daemon=True,
+    )
+    thread.start()
+    return thread

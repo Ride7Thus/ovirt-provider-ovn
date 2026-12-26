@@ -33,3 +33,35 @@ behavior in `docs/specs/nlb.md`). Missing:
 - A run against the OVN versions shipped for el8 and el9.
 - `SOURCE_IP` (`selection_fields=ip_src`), `allowed_cidrs` (an ACL on the
   VIP), SCTP and IPv6 health monitors, pagination of list requests.
+
+## ovn-bgp-agent: what is left
+
+The southbound driver of ovn-bgp-agent announces router gateways, floating
+IPs (with `ovn-gateway-nat-addresses=true`) and tenant subnets (design and
+findings in `docs/specs/bgp_agent.md`). The plan, in this order (details in
+the "Plan" section of the spec):
+
+1. Migration of router ports with the legacy `lrp<id>` names (before
+   1.3.0) to `lrp-<id>`: on such a gateway the agent's whole periodic sync
+   fails with `IndexError`, so after a restart of the agent other routers'
+   addresses are missing too; such interfaces are skipped. The provider
+   only logs a warning for them at startup.
+2. Static port addresses instead of `"<MAC> dynamic"`: VMs with dynamic
+   addresses on provider networks are not announced, because OVN copies
+   `addresses` into `Port_Binding.mac`, where the agent reads the address.
+3. A container image of ovn-bgp-agent for the hosts, with a unit and a
+   configuration template; checks of traffic through a real uplink,
+   failover between gateway chassis, VLAN provider networks and vdsm's
+   bridges; upstream patches for the `IndexError` and the missing
+   `eventlet` requirement.
+4. A spec for the dynamic routing of OVN 25.03 or later (the provider sets
+   options on routers and their ports, ovn-controller and FRR announce the
+   routes without an agent).
+
+Not planned for now:
+
+- The northbound driver (`nb_ovn_bgp_driver`): Neutron's `external_ids`
+  keys, `neutron-<id>` names, `NAT.gateway_port` and the
+  `NB_Global` `neutron:fip-distributed` flag. Needs its own spec.
+- Load balancer VIPs: the agent looks for Neutron's `ovn-lb-vip-<id>`
+  ports, which the provider's load balancers do not have.

@@ -45,6 +45,8 @@ LSP_ADDRESS_TYPE_ROUTER = 'router'
 LSP_ADDRESS_TYPE_UNKNOWN = 'unknown'
 LSP_OPTION_ROUTER_PORT = 'router-port'
 LSP_OPTION_NETWORK_NAME = 'network_name'
+LSP_OPTION_NAT_ADDRESSES = 'nat-addresses'
+NAT_ADDRESSES_ROUTER = 'router'
 
 TABLE_DHCP_Options = 'DHCP_Options'
 ROW_DHCP_EXTERNAL_IDS = 'external_ids'

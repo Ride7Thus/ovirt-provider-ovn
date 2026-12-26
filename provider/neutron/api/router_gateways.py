@@ -28,6 +28,7 @@ from neutron.mappers.routers import RouterMapper
 from neutron.mappers.subnets import SubnetMapper
 from handlers.base_handler import BadRequestError
 from ovirt_provider_config_common import gateway_chassis
+from ovirt_provider_config_common import gateway_nat_addresses
 from neutron.api.base import NeutronApiBase
 
 
@@ -326,3 +327,60 @@ class RouterGatewaysApi(NeutronApiBase):
                     logical_ip=logical_ip,
                     transaction=tx,
                 )
+
+    def sync_gateway_nat_addresses(self):
+        """
+        With ovn-gateway-nat-addresses, give the switch ports of existing
+        router gateways options:nat-addresses=router, in one transaction;
+        returns the names of the ports changed. Without it nothing is
+        changed: the provider never set the option before, so a port that
+        has it got it from an administrator.
+        """
+        if not gateway_nat_addresses():
+            return []
+        lsps = {str(lsp.name): lsp for lsp in self.ovn_north.list_lsp()}
+        changed = []
+        for lr in self.ovn_north.list_lr():
+            lsp = lsps.get(
+                str(lr.external_ids.get(RouterMapper.OVN_ROUTER_GATEWAY_PORT))
+            )
+            if lsp is None or lsp.type != ovnconst.LSP_TYPE_ROUTER:
+                continue
+            if (
+                lsp.options.get(ovnconst.LSP_OPTION_NAT_ADDRESSES)
+                != ovnconst.NAT_ADDRESSES_ROUTER
+            ):
+                changed.append(str(lsp.name))
+        if not changed:
+            return []
+        with self.tx_manager.transaction() as tx:
+            for name in changed:
+                self.ovn_north.db_set(
+                    ovnconst.TABLE_LSP,
+                    name,
+                    (
+                        ovnconst.ROW_LSP_OPTIONS,
+                        {
+                            ovnconst.LSP_OPTION_NAT_ADDRESSES: (
+                                ovnconst.NAT_ADDRESSES_ROUTER
+                            )
+                        },
+                    ),
+                    transaction=tx,
+                )
+        return changed
+
+    def list_legacy_router_ports(self):
+        """
+        (router id, port name) of the router ports named with the legacy
+        'lrp' prefix instead of 'lrp-'. ovn-bgp-agent expects 'lrp-': it
+        skips such interfaces, and its southbound driver fails on the
+        chassisredirect port 'cr-lrp<id>' of such a gateway port.
+        """
+        return [
+            (str(lr.uuid), lrp.name)
+            for lr in self.ovn_north.list_lr()
+            for lrp in lr.ports
+            if lrp.name.startswith(ovnconst.LEGACY_ROUTER_PORT_NAME_PREFIX)
+            and not lrp.name.startswith(ovnconst.ROUTER_PORT_NAME_PREFIX)
+        ]
