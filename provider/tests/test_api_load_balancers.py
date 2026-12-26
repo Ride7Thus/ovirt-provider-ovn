@@ -351,6 +351,7 @@ class TestLoadBalancers(object):
         assert model['vip_network_id'] == 'a'
         assert external_ids[PortMapper.OVN_DEVICE_OWNER] == 'Octavia'
         assert kwargs['addresses'][0].endswith(' 10.0.1.5')
+        assert kwargs['addresses'][1] == 'unknown'
 
     def test_vip_address_outside_subnet(self):
         api = make_api()
@@ -408,6 +409,66 @@ class TestOtherResources(object):
         tx = mock.Mock()
         api._sync_load_balancers_of_ports(['vip-port', None, 'other'], tx)
         assert [call[0][0].lb_id for call in tx.add.call_args_list] == ['lb1']
+
+
+class TestVipPortUnknownAddress(object):
+    """
+    The VIP port has the 'unknown' address, so ovn-northd adds no ARP
+    responder for it and a client on the VIP's subnet gets the MAC of the
+    router instead of the one of the unbound VIP port.
+    """
+
+    def user_port(self, addresses=('02:00:00:00:00:09 10.0.1.9',)):
+        return Lsp('u', 'user-port', '', list(addresses), {})
+
+    def test_taken_over_port_gets_it(self, api):
+        api._vip_port_floatingips = mock.Mock(return_value=[])
+        tx = mock.Mock()
+        api._take_over_vip_port(self.user_port(), model_ab(), tx)
+        api.idl.db_add.assert_called_once_with(
+            'Logical_Switch_Port', 'u', 'addresses', 'unknown'
+        )
+        tx.add.assert_any_call(api.idl.db_add.return_value)
+
+    def test_released_port_loses_it(self, api):
+        api._vip_port_floatingips = mock.Mock(return_value=[])
+        tx = mock.Mock()
+        port = self.user_port(['02:00:00:00:00:09 10.0.1.9', 'unknown'])
+        api._release_vip_port(port, tx)
+        api.idl.db_remove.assert_any_call(
+            'Logical_Switch_Port', 'u', 'addresses', 'unknown'
+        )
+        api.idl.db_add.assert_not_called()
+
+    def test_startup_sync_adds_it_where_missing(self):
+        old = model_ab()
+        new = model_ab()
+        new['id'] = 'lb2'
+        new['vip_port_id'] = 'vip-port-2'
+        api = make_api([old])
+        with_unknown = vip_lsp(new)._replace(
+            uuid='vip-uuid-2',
+            addresses=['02:00:00:00:00:02 10.0.1.2', 'unknown'],
+        )
+        api.ovn_north.list_lsp.return_value.append(with_unknown)
+
+        assert api.sync_load_balancer_vip_ports() == ['vip-port']
+        api.idl.db_add.assert_called_once_with(
+            'Logical_Switch_Port', 'vip-uuid', 'addresses', 'unknown'
+        )
+        tx = api.tx_manager.transaction.return_value.__enter__.return_value
+        tx.add.assert_called_once_with(api.idl.db_add.return_value)
+
+    def test_startup_sync_without_changes(self):
+        model = model_ab()
+        api = make_api([model])
+        api.ovn_north.list_lsp.return_value = [
+            vip_lsp(model)._replace(
+                addresses=['02:00:00:00:00:01 10.0.1.2', 'unknown']
+            )
+        ]
+        assert api.sync_load_balancer_vip_ports() == []
+        api.tx_manager.transaction.assert_not_called()
 
 
 class TestHealthCheckPorts(object):

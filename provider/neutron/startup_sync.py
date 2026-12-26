@@ -23,10 +23,14 @@ thread so that the HTTP servers do not wait for the NB connection:
   router gateways get `options:nat-addresses=router`
   (NeutronApi.sync_gateway_nat_addresses());
 - router ports with the legacy 'lrp' name prefix are logged, as
-  ovn-bgp-agent can not handle them (docs/specs/bgp_agent.md).
+  ovn-bgp-agent can not handle them (docs/specs/bgp_agent.md);
+- load balancer VIP ports created by earlier versions get the 'unknown'
+  address, so clients on the VIP's subnet reach the VIP
+  (NeutronApi.sync_load_balancer_vip_ports(), docs/specs/nlb.md).
 
 The run holds the lock of the modifying API requests, so it does not
-interleave with one. A failure is logged; the provider keeps serving.
+interleave with one. A failure of a step is logged; the other step still
+runs and the provider keeps serving.
 """
 
 from __future__ import absolute_import
@@ -37,6 +41,25 @@ import threading
 
 def run(api_factory, lock):
     """The startup work; never raises."""
+    _sync_router_gateways(api_factory, lock)
+    _sync_load_balancer_vip_ports(api_factory, lock)
+
+
+def _sync_load_balancer_vip_ports(api_factory, lock):
+    try:
+        with lock:
+            changed = api_factory().sync_load_balancer_vip_ports()
+    except Exception:
+        logging.exception('Startup sync of the load balancer VIP ports failed')
+        return
+    if changed:
+        logging.info(
+            'Added the unknown address to the load balancer VIP ports %s',
+            ', '.join(changed),
+        )
+
+
+def _sync_router_gateways(api_factory, lock):
     try:
         with lock:
             api = api_factory()

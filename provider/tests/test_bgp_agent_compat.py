@@ -181,6 +181,7 @@ class TestStartupThread(object):
         api = mock.Mock()
         api.sync_gateway_nat_addresses.return_value = ['gw-1']
         api.list_legacy_router_ports.return_value = [('r1', 'lrpbbb')]
+        api.sync_load_balancer_vip_ports.return_value = []
         with mock.patch('neutron.startup_sync.logging') as log:
             startup_sync.run(lambda: api, threading.Lock())
         log.info.assert_called_once()
@@ -192,12 +193,24 @@ class TestStartupThread(object):
 
         with mock.patch('neutron.startup_sync.logging') as log:
             startup_sync.run(factory, threading.Lock())
+        assert log.exception.call_count == 2
+
+    def test_load_balancer_step_runs_after_a_gateway_failure(self):
+        api = mock.Mock()
+        api.sync_gateway_nat_addresses.side_effect = RuntimeError('x')
+        api.sync_load_balancer_vip_ports.return_value = ['vip-1']
+        with mock.patch('neutron.startup_sync.logging') as log:
+            startup_sync.run(lambda: api, threading.Lock())
         log.exception.assert_called_once()
+        log.info.assert_called_once()
+        assert 'vip-1' in log.info.call_args[0]
 
     def test_holds_the_lock(self):
         lock = mock.MagicMock()
         api = mock.Mock()
         api.sync_gateway_nat_addresses.return_value = []
         api.list_legacy_router_ports.return_value = []
+        api.sync_load_balancer_vip_ports.return_value = []
         startup_sync.start(lambda: api, lock).join(5)
-        lock.__enter__.assert_called_once()
+        assert lock.__enter__.call_count == 2
+        assert lock.__exit__.call_count == 2

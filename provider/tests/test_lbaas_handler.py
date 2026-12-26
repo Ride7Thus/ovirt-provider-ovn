@@ -115,6 +115,18 @@ class TestFiltering(object):
         assert handler._query == {}
 
     @mock.patch('handlers.load_balancer.url_filter_exception', return_value='')
+    def test_members_by_all_tags(self, url_filter_exception):
+        handler = self._handler({'tags': ['ovirt-autoscaling,asg:g1']})
+        members = [
+            {'id': '1', 'tags': ['ovirt-autoscaling', 'asg:g1', 'x']},
+            {'id': '2', 'tags': ['ovirt-autoscaling', 'asg:g2']},
+            {'id': '3', 'tags': ['asg:g1']},
+        ]
+        response = Response({'members': members})
+        handler._filter_response(response)
+        assert response.body == {'members': [members[0]]}
+
+    @mock.patch('handlers.load_balancer.url_filter_exception', return_value='')
     def test_single_resource_is_not_filtered(self, url_filter_exception):
         handler = self._handler({'name': ['x']})
         response = Response({'loadbalancer': {'name': 'a'}})
