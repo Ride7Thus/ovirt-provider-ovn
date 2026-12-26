@@ -269,7 +269,7 @@ class RoutersApi(NeutronApiBase):
                 router_id, existing_gw_lsp_id, network_id
             )
             self._delete_router_interface_by_port(
-                router_id, existing_gw_lsp_id, tx
+                router_id, existing_gw_lsp_id, tx, replaced=True
             )
         should_external_gw_be_added = (
             is_updated_gw_different_than_existing

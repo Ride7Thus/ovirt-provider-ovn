@@ -37,14 +37,19 @@ import ovirt_provider_config
 from neutron import gateway_reconciler
 from neutron.mappers.routers import RouterMapper
 from neutron.neutron_api import NeutronApi
+from ovirt_provider_config_common import gateway_binding
 from ovirt_provider_config_common import gateway_chassis_max
 from ovirt_provider_config_common import gateway_reschedule_interval
 from ovirt_provider_config_common import gateway_scheduler
 from ovndb.gateway_chassis_command import SetGatewayChassisCommand
+from ovndb.ha_chassis_group_command import DelLrpCommand
+from ovndb.ha_chassis_group_command import SetHaChassisGroupCommand
 
 LEASTLOADED = 'leastloaded'
 CHANCE = 'chance'
 STATIC = 'static'
+GC = 'gateway_chassis'
+HA = 'ha_chassis_group'
 MARKER = {gw.SCHEDULER_MARKER: LEASTLOADED}
 
 
@@ -70,8 +75,25 @@ def gwc(name, priority, marker=None):
 
 def lrp(rows=(), group=None, name='lrp-gw'):
     return SimpleNamespace(
-        name=name, gateway_chassis=list(rows), ha_chassis_group=group
+        name=name, gateway_chassis=list(rows), ha_chassis_group=group or []
     )
+
+
+def group(router_id, chassis_priorities, marker=None, name=None):
+    external_ids = {gw.ROUTER_ID: router_id} if router_id else {}
+    if marker:
+        external_ids[gw.SCHEDULER_MARKER] = marker
+    return SimpleNamespace(
+        name=name or gw.ha_chassis_group_name(router_id),
+        external_ids=external_ids,
+        ha_chassis=[
+            SimpleNamespace(chassis_name=chassis_name, priority=priority)
+            for chassis_name, priority in chassis_priorities
+        ],
+    )
+
+
+ROUTER_ID = '44444444-4444-4444-4444-444444444444'
 
 
 class TestEligibleChassis(object):
@@ -217,8 +239,22 @@ class TestOwnership(object):
         rows = [gwc('a', 2, LEASTLOADED), gwc('b', 1)]
         assert gw.binding_owner(lrp(rows), []) == gw.OWNER_NONE
 
-    def test_ha_chassis_group_is_not_owned(self):
-        assert gw.binding_owner(lrp(group=['g']), []) == gw.OWNER_NONE
+    def test_ha_chassis_group_of_another_router_is_not_owned(self):
+        port = lrp(group=[group('other', [('a', 1)], CHANCE)])
+        assert gw.binding_owner(port, [], ROUTER_ID) == gw.OWNER_NONE
+        assert gw.binding_owner(port, []) == gw.OWNER_NONE
+
+    def test_ha_chassis_group_of_the_router(self):
+        port = lrp(group=[group(ROUTER_ID, [('a', 1)], CHANCE)])
+        assert gw.binding_owner(port, [], ROUTER_ID) == gw.OWNER_SCHEDULER
+
+    def test_static_ha_chassis_group_of_the_router(self):
+        port = lrp(group=[group(ROUTER_ID, [('a', 1)], STATIC)])
+        assert gw.binding_owner(port, [], ROUTER_ID) == gw.OWNER_STATIC
+
+    def test_rows_marked_static(self):
+        rows = [gwc('a', 2, STATIC), gwc('b', 1, STATIC)]
+        assert gw.binding_owner(lrp(rows), []) == gw.OWNER_STATIC
 
 
 class TestPlanBinding(object):
@@ -342,7 +378,6 @@ class TestSetGatewayChassisCommand(object):
         ] == [('lrp-new_a', 2, MARKER), ('lrp-new_b', 1, MARKER)]
 
 
-ROUTER_ID = '44444444-4444-4444-4444-444444444444'
 GW_LSP = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
 
 
@@ -487,7 +522,7 @@ class TestRequestPaths(object):
         setup_router(api, lrp([gwc('a', 1, LEASTLOADED)], name='lrp-other'))
         tx = mock.Mock()
 
-        api._bind_new_gateway_port('lrp-new', tx, network_id='ext')
+        api._bind_new_gateway_port('lrp-new', ROUTER_ID, tx, network_id='ext')
 
         api.ovn_north.set_scheduled_gateway_chassis.assert_called_once_with(
             'lrp-new', ['b', 'a'], MARKER, transaction=tx
@@ -499,7 +534,7 @@ class TestRequestPaths(object):
         api = make_api()
         tx = mock.Mock()
 
-        api._bind_new_gateway_port('lrp-new', tx, network_id='ext')
+        api._bind_new_gateway_port('lrp-new', ROUTER_ID, tx, network_id='ext')
 
         api.ovn_north.set_lrp_gateway_chassis.assert_called_once_with(
             'lrp-new', ['ch1', 'ch2'], transaction=tx
@@ -515,7 +550,7 @@ class TestRequestPaths(object):
         setup_router(api, port)
         api.ovn_north.lrp_has_gateway_chassis.return_value = False
 
-        assert not api._ensure_gateway_chassis(port.name)
+        assert not api._ensure_gateway_chassis(port.name, ROUTER_ID)
 
         api.ovn_north.set_scheduled_gateway_chassis.assert_not_called()
 
@@ -527,7 +562,7 @@ class TestRequestPaths(object):
         setup_router(api, port)
         api.ovn_north.lrp_has_gateway_chassis.return_value = False
 
-        assert api._ensure_gateway_chassis(port.name)
+        assert api._ensure_gateway_chassis(port.name, ROUTER_ID)
 
         api.ovn_north.set_scheduled_gateway_chassis.assert_called_once_with(
             port.name, ['a'], MARKER, transaction=None
@@ -568,10 +603,29 @@ class TestConfig(object):
 
 
 class TestReconciler(object):
-    def test_not_started_with_static(self, config):
+    def test_runs_once_with_the_defaults(self, config):
         factory = mock.Mock()
-        assert gateway_reconciler.start(factory, threading.Lock()) is None
-        factory.assert_not_called()
+        factory.return_value.reconcile_gateway_chassis.return_value = 0
+
+        reconciler = gateway_reconciler.start(factory, threading.Lock())
+        reconciler.stop()
+
+        assert not gateway_reconciler.is_periodic()
+        reconcile = factory.return_value.reconcile_gateway_chassis
+        reconcile.assert_called_once_with()
+
+    @pytest.mark.parametrize(
+        'key,value',
+        [
+            ('ovn-gateway-scheduler', LEASTLOADED),
+            ('ovn-gateway-binding', HA),
+        ],
+    )
+    def test_periodic_with_an_option_not_at_its_default(
+        self, config, key, value
+    ):
+        config[key] = value
+        assert gateway_reconciler.is_periodic()
 
     def test_runs_once_at_startup_with_interval_0(self, config):
         config['ovn-gateway-scheduler'] = LEASTLOADED
@@ -612,3 +666,411 @@ class TestReconciler(object):
             reconciler.run_once()
             reconciler.run_once()
         log.warning.assert_called_once()
+
+
+def group_ids(marker):
+    return {gw.ROUTER_ID: ROUTER_ID, gw.SCHEDULER_MARKER: marker}
+
+
+GROUP_NAME = 'ovirt-gw-' + ROUTER_ID
+
+
+class TestBindingModels(object):
+    def test_binding_of_a_group(self):
+        port = lrp(group=[group(ROUTER_ID, [('b', 1), ('a', 3), ('c', 2)])])
+        assert gw.port_binding(port) == ['a', 'c', 'b']
+        assert gw.port_model(port) == HA
+
+    def test_binding_of_rows(self):
+        port = lrp([gwc('b', 1), gwc('a', 2)])
+        assert gw.port_binding(port) == ['a', 'b']
+        assert gw.port_model(port) == GC
+
+    def test_unbound(self):
+        assert gw.port_binding(lrp()) == []
+        assert gw.port_model(lrp()) is None
+
+    @pytest.mark.parametrize(
+        'port,marker',
+        [
+            (lrp([gwc('a', 2, CHANCE), gwc('b', 1, CHANCE)]), CHANCE),
+            (lrp([gwc('a', 1)]), STATIC),
+            (lrp([gwc('a', 2, CHANCE), gwc('b', 1)]), STATIC),
+            (
+                lrp(group=[group(ROUTER_ID, [('a', 1)], LEASTLOADED)]),
+                LEASTLOADED,
+            ),
+            (lrp(group=[group(ROUTER_ID, [('a', 1)])]), STATIC),
+        ],
+    )
+    def test_marker(self, port, marker):
+        assert gw.binding_marker(port) == marker
+
+    def test_group_name(self):
+        assert gw.ha_chassis_group_name(ROUTER_ID) == GROUP_NAME
+
+
+class TestPlanPort(object):
+    def _plan(self, owner, current_model, current, model=HA, **kwargs):
+        args = dict(
+            scheduler=STATIC,
+            model=model,
+            owner=owner,
+            current_model=current_model,
+            current=current,
+            eligible=None,
+            count=3,
+            loads=gw.compute_loads([]),
+        )
+        args.update(kwargs)
+        return gw.plan_port(**args)
+
+    def test_moved_to_the_other_model_in_order(self):
+        assert self._plan(gw.OWNER_STATIC, GC, ['b', 'a']) == (
+            ['b', 'a'],
+            False,
+        )
+        assert self._plan(gw.OWNER_SCHEDULER, HA, ['b', 'a'], model=GC) == (
+            ['b', 'a'],
+            False,
+        )
+
+    def test_same_model_is_left_alone(self):
+        assert self._plan(gw.OWNER_STATIC, HA, ['a']) is None
+
+    def test_not_owned_is_left_alone(self):
+        assert self._plan(gw.OWNER_NONE, GC, ['a']) is None
+
+    def test_unbound_is_only_bound_by_a_scheduler(self):
+        assert self._plan(gw.OWNER_UNBOUND, None, []) is None
+        assert self._plan(
+            gw.OWNER_UNBOUND,
+            None,
+            [],
+            scheduler=LEASTLOADED,
+            eligible=['a'],
+        ) == (['a'], True)
+
+    def test_scheduled_binding_in_the_new_model(self):
+        assert self._plan(
+            gw.OWNER_SCHEDULER,
+            GC,
+            ['a', 'b'],
+            scheduler=LEASTLOADED,
+            eligible=['b', 'c'],
+        ) == (['b', 'c'], True)
+
+    def test_without_southbound_db_only_the_model(self):
+        assert self._plan(
+            gw.OWNER_SCHEDULER,
+            GC,
+            ['a', 'b'],
+            scheduler=LEASTLOADED,
+            eligible=None,
+        ) == (['a', 'b'], False)
+
+
+class TestSetHaChassisGroupCommand(object):
+    def _run(self, port, existing_group, chassis_names):
+        api = mock.MagicMock()
+        api.lookup.return_value = port
+        txn = mock.Mock()
+        txn.insert.side_effect = lambda table: FakeRow(external_ids={})
+        with mock.patch(
+            'ovsdbapp.backend.ovs_idl.idlutils.row_by_value',
+            return_value=existing_group,
+        ) as row_by_value:
+            SetHaChassisGroupCommand(
+                api, 'lrp-gw', GROUP_NAME, chassis_names, group_ids(STATIC)
+            ).run_idl(txn)
+        row_by_value.assert_called_once_with(
+            api.idl, 'HA_Chassis_Group', 'name', GROUP_NAME, None
+        )
+        return txn
+
+    def test_creates_the_group_and_references_it(self):
+        old_row = FakeRow(chassis_name='x', priority=1)
+        port = FakeRow(name='lrp-gw', gateway_chassis=[old_row])
+
+        txn = self._run(port, None, ['b', 'a'])
+
+        created = port.ha_chassis_group
+        assert created.name == GROUP_NAME
+        assert created.external_ids == group_ids(STATIC)
+        assert [
+            (row.chassis_name, row.priority) for _, row in created.added
+        ] == [('b', 2), ('a', 1)]
+        assert port.gateway_chassis == []
+        assert port.verified == ['gateway_chassis']
+        assert txn.insert.call_count == 3
+
+    def test_reuses_an_existing_group(self):
+        kept = FakeRow(chassis_name='a', priority=1)
+        dropped = FakeRow(chassis_name='z', priority=2)
+        existing = FakeRow(
+            name=GROUP_NAME,
+            external_ids={gw.ROUTER_ID: ROUTER_ID, 'x': 'y'},
+            ha_chassis=[kept, dropped],
+        )
+        port = FakeRow(name='lrp-gw')
+
+        txn = self._run(port, existing, ['b', 'a'])
+
+        assert port.ha_chassis_group is existing
+        assert existing.verified == ['ha_chassis']
+        assert existing.deleted == [('ha_chassis', dropped)]
+        assert kept.priority == 1
+        assert [
+            (row.chassis_name, row.priority) for _, row in existing.added
+        ] == [('b', 2)]
+        assert existing.external_ids == dict(group_ids(STATIC), x='y')
+        assert txn.insert.call_count == 1
+        assert not hasattr(port, 'gateway_chassis')
+
+
+class TestDelLrpCommand(object):
+    def _run(self, port, routers):
+        api = mock.MagicMock()
+        api.lookup.return_value = port
+        api.tables = {'Logical_Router': mock.Mock(rows=routers)}
+        port.delete = mock.Mock()
+        DelLrpCommand(api, 'lrp-uuid').run_idl(mock.Mock())
+        api.lookup.assert_called_once_with('Logical_Router_Port', 'lrp-uuid')
+
+    def test_releases_the_group_without_deleting_the_row(self):
+        port = FakeRow(name='lrp-gw', ha_chassis_group=['g'])
+        router = FakeRow(ports=[port])
+        other = FakeRow(ports=[])
+
+        self._run(port, {'r': router, 'o': other})
+
+        assert router.deleted == [('ports', port)]
+        assert other.deleted == []
+        assert port.ha_chassis_group == []
+        port.delete.assert_not_called()
+
+    def test_port_without_group(self):
+        port = FakeRow(name='lrp-int', ha_chassis_group=[])
+        router = FakeRow(ports=[port])
+
+        self._run(port, {'r': router})
+
+        assert router.deleted == [('ports', port)]
+        port.delete.assert_not_called()
+
+    def test_port_of_no_router(self):
+        with pytest.raises(RuntimeError):
+            self._run(FakeRow(ha_chassis_group=[]), {})
+
+
+class TestSetGatewayChassisCommandClearsTheGroup(object):
+    def test_group_unreferenced(self):
+        port = FakeRow(
+            name='lrp-gw', gateway_chassis=[], ha_chassis_group=['g']
+        )
+        api = mock.MagicMock()
+        api.lookup.return_value = port
+        txn = mock.Mock()
+        txn.insert.side_effect = lambda table: FakeRow()
+
+        SetGatewayChassisCommand(api, 'lrp-gw', ['a'], MARKER).run_idl(txn)
+
+        assert port.ha_chassis_group == []
+
+
+class TestHaChassisGroupRequestPaths(object):
+    @pytest.mark.parametrize(
+        'scheduler,chassis_names', [(STATIC, ['ch1']), (LEASTLOADED, ['a'])]
+    )
+    def test_new_gateway_gets_the_group_in_the_transaction(
+        self, config, sb_chassis, scheduler, chassis_names
+    ):
+        config['ovn-gateway-binding'] = HA
+        config['ovn-gateway-scheduler'] = scheduler
+        config['ovn-gateway-chassis'] = ','.join(chassis_names)
+        sb_chassis.return_value = [chassis('a')]
+        api = make_api()
+        setup_router(api, lrp(name='lrp-other'))
+        tx = mock.Mock()
+
+        api._bind_new_gateway_port('lrp-new', ROUTER_ID, tx, network_id='ext')
+
+        api.ovn_north.set_ha_chassis_group.assert_called_once_with(
+            'lrp-new',
+            GROUP_NAME,
+            chassis_names,
+            group_ids(scheduler),
+            transaction=tx,
+        )
+        api.ovn_north.set_lrp_gateway_chassis.assert_not_called()
+        api.ovn_north.set_scheduled_gateway_chassis.assert_not_called()
+
+    def test_removed_gateway_deletes_the_group(self, config):
+        api = make_api()
+        api.ovn_north.get_ha_chassis_group.return_value = group(ROUTER_ID, [])
+        lr = SimpleNamespace(uuid=ROUTER_ID, static_routes=[])
+        tx = mock.Mock()
+
+        api._remove_lr_gw_port(lr, 'ext', '172.16.0.2', tx)
+
+        api.ovn_north.get_ha_chassis_group.assert_called_once_with(GROUP_NAME)
+        api.ovn_north.delete_ha_chassis_group.assert_called_once_with(
+            GROUP_NAME, transaction=tx
+        )
+
+    def test_group_of_another_router_is_kept(self, config):
+        api = make_api()
+        api.ovn_north.get_ha_chassis_group.return_value = group(
+            'other', [], name=GROUP_NAME
+        )
+        lr = SimpleNamespace(uuid=ROUTER_ID, static_routes=[])
+
+        api._remove_lr_gw_port(lr, 'ext', '172.16.0.2', mock.Mock())
+
+        api.ovn_north.delete_ha_chassis_group.assert_not_called()
+
+    @pytest.mark.parametrize('model,deleted', [(HA, False), (GC, True)])
+    def test_replaced_gateway(self, config, model, deleted):
+        config['ovn-gateway-binding'] = model
+        api = make_api()
+        api.ovn_north.get_ha_chassis_group.return_value = group(ROUTER_ID, [])
+        lr = SimpleNamespace(uuid=ROUTER_ID, static_routes=[])
+
+        api._remove_lr_gw_port(
+            lr, 'ext', '172.16.0.2', mock.Mock(), replaced=True
+        )
+
+        assert api.ovn_north.delete_ha_chassis_group.called == deleted
+
+
+class TestHaChassisGroupReconciliation(object):
+    def test_defaults_write_nothing(self, config, sb_chassis):
+        config['ovn-gateway-chassis'] = 'a,b'
+        api = make_api()
+        setup_router(api, lrp([gwc('a', 2), gwc('b', 1)]))
+        api.ovn_north.list_ha_chassis_groups.return_value = []
+
+        assert api.reconcile_gateway_chassis() == 0
+
+        api.tx_manager.transaction.assert_not_called()
+        sb_chassis.assert_not_called()
+
+    def test_static_rows_moved_to_a_group(self, config, sb_chassis):
+        config['ovn-gateway-binding'] = HA
+        config['ovn-gateway-chassis'] = 'b,a'
+        api = make_api()
+        port = lrp([gwc('a', 1), gwc('b', 2)])
+        setup_router(api, port)
+        api.ovn_north.list_ha_chassis_groups.return_value = []
+
+        assert api.reconcile_gateway_chassis() == 1
+
+        api.ovn_north.set_ha_chassis_group.assert_called_once_with(
+            port.name,
+            GROUP_NAME,
+            ['b', 'a'],
+            group_ids(STATIC),
+            transaction=tx_of(api),
+        )
+        api.ovn_north.delete_ha_chassis_group.assert_not_called()
+
+    def test_group_moved_back_to_rows(self, config, sb_chassis):
+        owned = group(ROUTER_ID, [('a', 1), ('b', 2)], CHANCE)
+        api = make_api()
+        port = lrp(group=[owned])
+        setup_router(api, port)
+        api.ovn_north.list_ha_chassis_groups.return_value = [owned]
+
+        assert api.reconcile_gateway_chassis() == 2
+
+        tx = tx_of(api)
+        api.ovn_north.set_scheduled_gateway_chassis.assert_called_once_with(
+            port.name,
+            ['b', 'a'],
+            {gw.SCHEDULER_MARKER: CHANCE},
+            transaction=tx,
+        )
+        api.ovn_north.delete_ha_chassis_group.assert_called_once_with(
+            GROUP_NAME, transaction=tx
+        )
+
+    def test_group_of_another_router_is_left_alone(self, config, sb_chassis):
+        foreign = group('other', [('a', 1)], CHANCE, name='admin-group')
+        api = make_api()
+        setup_router(api, lrp(group=[foreign]))
+        api.ovn_north.list_ha_chassis_groups.return_value = [foreign]
+
+        assert api.reconcile_gateway_chassis() == 0
+
+        api.tx_manager.transaction.assert_not_called()
+
+    def test_stale_groups_are_deleted(self, config, sb_chassis):
+        config['ovn-gateway-binding'] = HA
+        used = group(ROUTER_ID, [('a', 1)], STATIC)
+        stale = group('deleted-router', [('a', 1)], STATIC)
+        foreign = SimpleNamespace(name='admin-group', external_ids={})
+        api = make_api()
+        setup_router(api, lrp(group=[used]))
+        api.ovn_north.list_ha_chassis_groups.return_value = [
+            used,
+            stale,
+            foreign,
+        ]
+
+        assert api.reconcile_gateway_chassis() == 1
+
+        api.ovn_north.delete_ha_chassis_group.assert_called_once_with(
+            stale.name, transaction=tx_of(api)
+        )
+        api.ovn_north.set_ha_chassis_group.assert_not_called()
+
+    def test_scheduled_into_the_group(self, config, sb_chassis):
+        config['ovn-gateway-binding'] = HA
+        config['ovn-gateway-scheduler'] = LEASTLOADED
+        sb_chassis.return_value = [chassis('b'), chassis('c')]
+        owned = group(ROUTER_ID, [('a', 2), ('b', 1)], LEASTLOADED)
+        api = make_api()
+        port = lrp(group=[owned])
+        setup_router(api, port)
+        api.ovn_north.list_ha_chassis_groups.return_value = [owned]
+
+        assert api.reconcile_gateway_chassis() == 1
+
+        api.ovn_north.set_ha_chassis_group.assert_called_once_with(
+            port.name,
+            GROUP_NAME,
+            ['b', 'c'],
+            group_ids(LEASTLOADED),
+            transaction=tx_of(api),
+        )
+
+    def test_model_applied_without_southbound_db(self, config, sb_chassis):
+        config['ovn-gateway-binding'] = HA
+        config['ovn-gateway-scheduler'] = LEASTLOADED
+        sb_chassis.return_value = None
+        api = make_api()
+        port = lrp([gwc('a', 1, LEASTLOADED)])
+        setup_router(api, port)
+        api.ovn_north.list_ha_chassis_groups.return_value = []
+
+        assert api.reconcile_gateway_chassis() is None
+
+        api.ovn_north.set_ha_chassis_group.assert_called_once_with(
+            port.name,
+            GROUP_NAME,
+            ['a'],
+            group_ids(LEASTLOADED),
+            transaction=tx_of(api),
+        )
+
+
+class TestBindingConfig(object):
+    def test_default(self, config):
+        assert gateway_binding() == GC
+
+    def test_invalid(self, config):
+        config['ovn-gateway-binding'] = 'group'
+        with pytest.raises(ValueError):
+            gateway_binding()
+        with pytest.raises(ValueError):
+            gateway_reconciler.check_config()

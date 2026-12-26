@@ -38,6 +38,8 @@ from neutron.mappers.subnets import SubnetMapper
 from ovndb.db_set_command import DbSetCommand
 from ovndb.exclude_ips_command import ExcludeIpsCommand
 from ovndb.gateway_chassis_command import SetGatewayChassisCommand
+from ovndb.ha_chassis_group_command import DelLrpCommand
+from ovndb.ha_chassis_group_command import SetHaChassisGroupCommand
 from ovndb.ovn_security_groups import OvnSecurityGroupApi
 from ovndb.ovn_security_groups import SecurityGroupException
 from ovndb.ovn_security_groups import only_rules_with_allowed_actions
@@ -303,7 +305,11 @@ class OvnNorth(object):
 
     @optionally_use_transactions
     def remove_lrp(self, lrp_id, transaction=None):
-        return self.idl.lrp_del(str(lrp_id))
+        """
+        Delete the router port; its HA_Chassis_Group can be deleted in the
+        same transaction (see ovndb/ha_chassis_group_command.py).
+        """
+        return DelLrpCommand(self.idl, str(lrp_id))
 
     @optionally_use_transactions
     def db_set(self, table, id, values, transaction=None):
@@ -718,3 +724,46 @@ class OvnNorth(object):
             ],
             transaction,
         )
+
+    def set_ha_chassis_group(
+        self,
+        lrp_name,
+        group_name,
+        chassis_names,
+        external_ids,
+        transaction=None,
+    ):
+        """
+        Bind the router port to exactly the given chassis, the first one
+        having the highest priority, through the HA_Chassis_Group of that
+        name, created if needed, with external_ids on the group; the port's
+        gateway_chassis are cleared.
+        """
+        run_commands(
+            [
+                SetHaChassisGroupCommand(
+                    self.idl, lrp_name, group_name, chassis_names, external_ids
+                )
+            ],
+            transaction,
+        )
+
+    def get_ha_chassis_group(self, name):
+        """The HA_Chassis_Group of that name, None if there is none."""
+        try:
+            return self.idl.lookup(ovnconst.TABLE_HA_CHASSIS_GROUP, name)
+        except RowNotFound:
+            return None
+
+    def list_ha_chassis_groups(self):
+        return list(
+            self.idl.tables[ovnconst.TABLE_HA_CHASSIS_GROUP].rows.values()
+        )
+
+    @optionally_use_transactions
+    def delete_ha_chassis_group(self, name, transaction=None):
+        """
+        Delete a HA_Chassis_Group, a root table that OVSDB does not delete
+        when it is no longer referenced; its HA_Chassis go with it.
+        """
+        return self.idl.ha_chassis_group_del(name, if_exists=True)

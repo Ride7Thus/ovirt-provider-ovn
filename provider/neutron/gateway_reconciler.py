@@ -19,13 +19,18 @@
 The background reconciliation of the gateway chassis
 (docs/specs/gateway_scheduler.md, "Reconciliation").
 
-With a scheduler other than `static`, a daemon thread runs
-NeutronApi.reconcile_gateway_chassis() once at startup and then every
-`ovn-gateway-reschedule-interval` seconds (only at startup with 0). Each run
-holds the lock of the modifying API requests, so it never interleaves with
-one. A failed run is logged and the next one is tried at the next interval;
-a southbound db that is not available is logged when it goes away and when
-it comes back, not on every run.
+A daemon thread runs NeutronApi.reconcile_gateway_chassis() once at
+startup, whatever the options: that run applies a changed
+`ovn-gateway-binding` to the existing routers, in both directions, and with
+the default options and no HA_Chassis_Group of the provider it writes
+nothing. When `ovn-gateway-scheduler` or `ovn-gateway-binding` is not at
+its default, the thread then runs it every
+`ovn-gateway-reschedule-interval` seconds (only at startup with 0).
+
+Each run holds the lock of the modifying API requests, so it never
+interleaves with one. A failed run is logged and the next one is tried at
+the next interval; a southbound db that is not available is logged when it
+goes away and when it comes back, not on every run.
 """
 
 from __future__ import absolute_import
@@ -33,7 +38,9 @@ from __future__ import absolute_import
 import logging
 import threading
 
+from ovirt_provider_config import DEFAULT_NETWORK_GATEWAY_BINDING
 from ovirt_provider_config import GATEWAY_SCHEDULER_STATIC
+from ovirt_provider_config_common import gateway_binding
 from ovirt_provider_config_common import gateway_chassis_max
 from ovirt_provider_config_common import gateway_reschedule_interval
 from ovirt_provider_config_common import gateway_scheduler
@@ -98,6 +105,7 @@ def check_config():
     and log an error when a scheduler can not work.
     """
     scheduler = gateway_scheduler()
+    gateway_binding()
     gateway_chassis_max()
     gateway_reschedule_interval()
     if scheduler != GATEWAY_SCHEDULER_STATIC and not ovn_sb_remote():
@@ -108,16 +116,24 @@ def check_config():
         )
 
 
+def is_periodic():
+    """Whether the reconciliation runs after the one at startup."""
+    return (
+        gateway_scheduler() != GATEWAY_SCHEDULER_STATIC
+        or gateway_binding() != DEFAULT_NETWORK_GATEWAY_BINDING
+    )
+
+
 def start(api_factory, lock):
     """
-    Validate the gateway options and start the reconciliation if a
-    scheduler is configured; returns the running GatewayReconciler or None.
+    Validate the gateway options and start the reconciliation; returns the
+    running GatewayReconciler.
     """
     check_config()
-    if gateway_scheduler() == GATEWAY_SCHEDULER_STATIC:
-        return None
     reconciler = GatewayReconciler(
-        api_factory, lock, gateway_reschedule_interval()
+        api_factory,
+        lock,
+        gateway_reschedule_interval() if is_periodic() else 0,
     )
     reconciler.start()
     return reconciler

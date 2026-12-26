@@ -86,7 +86,18 @@ the interface behind.
 - Rows created in the transaction are referenced by name: the switch port's
   name is generated before the commit and the router port's name is derived
   from it. A new gateway port is bound to the configured gateway chassis
-  without looking it up, as it is not in the IDL cache yet.
+  without looking it up, as it is not in the IDL cache yet. With
+  `ovn-gateway-binding=ha_chassis_group`, its `HA_Chassis_Group` is
+  created, filled and referenced from the port by one command
+  (`SetHaChassisGroupCommand`) in the same transaction; it finds the group by
+  name among the rows the transaction sees, so a gateway moved to another
+  network reuses the group of the port it replaces. Removing the gateway or
+  the router deletes the group in the same transaction. For that, a router
+  port is removed from its router and its group reference cleared, and
+  ovsdb-server deletes the unreferenced row (`DelLrpCommand`): python-ovs
+  sends nothing for a deleted row of a non-root table, and ovsdb-server
+  checks the references before it collects such rows, so a deleted port
+  would still hold the group.
 - `exclude_ips` is changed by `ExcludeIpsCommand`, which computes the value
   from the row the transaction sees: moving a gateway to another address of
   the same network releases the old address and reserves the new one in one

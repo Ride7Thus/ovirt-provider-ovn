@@ -228,7 +228,7 @@ class FloatingIpsApi(NeutronApiBase):
                 f'floating IP network {floatingip_network_id}'
             )
         gw_lrp = self.ovn_north.get_lrp(lsp_id=gw_port_id)
-        if not self._ensure_gateway_chassis(gw_lrp.name):
+        if not self._ensure_gateway_chassis(gw_lrp.name, router_id):
             raise BadRequestError(
                 f'The external gateway of router {router_id} is not bound '
                 'to a gateway chassis. Set ovn-gateway-chassis in the '

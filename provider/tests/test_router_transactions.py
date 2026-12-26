@@ -61,6 +61,9 @@ WRITES = (
     'remove_static_route',
     'remove_router',
     'set_lrp_gateway_chassis',
+    'set_scheduled_gateway_chassis',
+    'set_ha_chassis_group',
+    'delete_ha_chassis_group',
     'update_exclude_ips',
 )
 
@@ -311,6 +314,60 @@ class TestDeleteRouter(object):
         )
 
 
+class TestHaChassisGroupOfTheRouter(object):
+    GROUP = SimpleNamespace(
+        name='ovirt-gw-' + ROUTER_ID,
+        external_ids={'ovirt_router_id': ROUTER_ID},
+    )
+
+    def _api(self):
+        api = make_api()
+        setup_gateway(api)
+        api.ovn_north.get_ha_chassis_group.return_value = self.GROUP
+        return api
+
+    def test_deleted_with_the_router(self, execute):
+        api = self._api()
+        api._validate_router_has_no_floatingips = mock.Mock()
+        api.delete_router(ROUTER_ID)
+        tx, _ = assert_written_in_one_transaction(api, execute)
+        api.ovn_north.delete_ha_chassis_group.assert_called_once_with(
+            self.GROUP.name, transaction=tx
+        )
+
+    def test_deleted_with_the_gateway(self, execute):
+        api = self._api()
+        api.update_router({'external_gateway_info': {}}, ROUTER_ID)
+        tx, _ = assert_written_in_one_transaction(api, execute)
+        api.ovn_north.delete_ha_chassis_group.assert_called_once_with(
+            self.GROUP.name, transaction=tx
+        )
+
+    def test_moved_gateway_is_replaced(self, execute):
+        api = self._api()
+        api.ovn_north.get_lsp.return_value.addresses = ['router']
+        api._validate_external_gateway = mock.Mock()
+        api._validate_gateway_change_keeps_floatingips = mock.Mock()
+        api._delete_router_interface_by_port = mock.Mock()
+        api._add_external_gateway_to_router = mock.Mock()
+        api.update_router(
+            {
+                'external_gateway_info': {
+                    'network_id': GW_NETWORK_ID,
+                    'external_fixed_ips': [
+                        {'subnet_id': GW_SUBNET_ID, 'ip_address': '172.16.0.3'}
+                    ],
+                }
+            },
+            ROUTER_ID,
+        )
+        tx = api.tx_manager.transactions[0]
+        api._delete_router_interface_by_port.assert_called_once_with(
+            ROUTER_ID, GW_LSP_ID, tx, replaced=True
+        )
+        api._add_external_gateway_to_router.assert_called_once()
+
+
 class TestNewGatewayChassis(object):
     @mock.patch(
         'neutron.api.router_gateways.gateway_chassis',
@@ -319,7 +376,7 @@ class TestNewGatewayChassis(object):
     def test_bound_without_a_lookup(self, mock_chassis):
         api = make_api()
         tx = mock.Mock()
-        api._bind_new_gateway_port('lrp-new', tx)
+        api._bind_new_gateway_port('lrp-new', ROUTER_ID, tx)
         api.ovn_north.set_lrp_gateway_chassis.assert_called_once_with(
             'lrp-new', ['ch1', 'ch2'], transaction=tx
         )
@@ -328,7 +385,7 @@ class TestNewGatewayChassis(object):
     @mock.patch('neutron.api.router_gateways.gateway_chassis', return_value=[])
     def test_no_chassis_configured(self, mock_chassis):
         api = make_api()
-        api._bind_new_gateway_port('lrp-new', mock.Mock())
+        api._bind_new_gateway_port('lrp-new', ROUTER_ID, mock.Mock())
         api.ovn_north.set_lrp_gateway_chassis.assert_not_called()
 
 

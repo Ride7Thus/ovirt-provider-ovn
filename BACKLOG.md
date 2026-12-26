@@ -68,9 +68,9 @@ Not planned for now:
 
 ## Gateway chassis scheduling: what is left
 
-`ovn-gateway-scheduler` (`leastloaded`, `chance`) is implemented as the
-first part of `docs/specs/gateway_scheduler.md`. Planned next, each in its
-own PR: `ovn-gateway-binding=ha_chassis_group` and
+`ovn-gateway-scheduler` (`leastloaded`, `chance`) and
+`ovn-gateway-binding=ha_chassis_group` are implemented as the first two
+parts of `docs/specs/gateway_scheduler.md`. Planned next:
 `ovn-distributed-floating-ip`. Not planned yet:
 
 - Router `availability_zone_hints` and the `availability-zones=` item of
@@ -83,4 +83,5 @@ own PR: `ovn-gateway-binding=ha_chassis_group` and
 - With `static`, a changed `ovn-gateway-chassis` does not reach existing
   bindings.
 - Integration tests with more than one ovn-controller container; the
-  scheduler is covered by unit tests and live checks only.
+  scheduler and the HA chassis groups are covered by unit tests and live
+  checks only.

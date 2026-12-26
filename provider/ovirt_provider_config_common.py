@@ -35,7 +35,9 @@ from ovirt_provider_config import DEFAULT_DHCP_DEFAULT_IPV6_ADDRESS_MODE
 from ovirt_provider_config import DEFAULT_DHCP_SERVER_MAC
 from ovirt_provider_config import DEFAULT_KEYSTONE_PORT
 from ovirt_provider_config import DEFAULT_NETWORK_GATEWAY_CHASSIS
+from ovirt_provider_config import DEFAULT_NETWORK_GATEWAY_BINDING
 from ovirt_provider_config import DEFAULT_NETWORK_GATEWAY_CHASSIS_MAX
+from ovirt_provider_config import GATEWAY_BINDINGS
 from ovirt_provider_config import DEFAULT_NETWORK_GATEWAY_NAT_ADDRESSES
 from ovirt_provider_config import DEFAULT_NETWORK_GATEWAY_RESCHEDULE_INTERVAL
 from ovirt_provider_config import DEFAULT_NETWORK_GATEWAY_SCHEDULER
@@ -71,6 +73,7 @@ from ovirt_provider_config import KEY_DHCP_SERVER_MAC
 from ovirt_provider_config import KEY_HTTPS_ENABLED
 from ovirt_provider_config import KEY_KEYSTONE_PORT
 from ovirt_provider_config import KEY_NETWORK_GATEWAY_CHASSIS
+from ovirt_provider_config import KEY_NETWORK_GATEWAY_BINDING
 from ovirt_provider_config import KEY_NETWORK_GATEWAY_CHASSIS_MAX
 from ovirt_provider_config import KEY_NETWORK_GATEWAY_NAT_ADDRESSES
 from ovirt_provider_config import KEY_NETWORK_GATEWAY_RESCHEDULE_INTERVAL
@@ -397,6 +400,25 @@ def gateway_nat_addresses():
         KEY_NETWORK_GATEWAY_NAT_ADDRESSES,
         DEFAULT_NETWORK_GATEWAY_NAT_ADDRESSES,
     )
+
+
+def gateway_binding():
+    """
+    How the binding of a gateway port is stored in the NB: Gateway_Chassis
+    rows or a HA_Chassis_Group per router; raises ValueError for an unknown
+    value.
+    """
+    value = ovirt_provider_config.get(
+        CONFIG_SECTION_NETWORK,
+        KEY_NETWORK_GATEWAY_BINDING,
+        DEFAULT_NETWORK_GATEWAY_BINDING,
+    ).strip()
+    if value not in GATEWAY_BINDINGS:
+        raise ValueError(
+            f'[{CONFIG_SECTION_NETWORK}] {KEY_NETWORK_GATEWAY_BINDING} '
+            f'must be one of {", ".join(GATEWAY_BINDINGS)}, not "{value}"'
+        )
+    return value
 
 
 def gateway_scheduler():

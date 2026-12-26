@@ -66,8 +66,13 @@ ROW_LRP_IPV6_ADDRESS_MODE = 'address_mode'
 ROW_LRP_IPV6_SEND_PERIODIC = 'send_periodic'
 ROW_LRP_IPV6_MTU = 'mtu'
 ROW_LRP_GATEWAY_CHASSIS = 'gateway_chassis'
+ROW_LRP_HA_CHASSIS_GROUP = 'ha_chassis_group'
 
 TABLE_GATEWAY_CHASSIS = 'Gateway_Chassis'
+
+TABLE_HA_CHASSIS_GROUP = 'HA_Chassis_Group'
+ROW_HA_CHASSIS_GROUP_HA_CHASSIS = 'ha_chassis'
+TABLE_HA_CHASSIS = 'HA_Chassis'
 
 LOCALNET_SWITCH_PORT_NAME = 'localnet_port'
 ROUTER_SWITCH_PORT_NAME = 'router_port'

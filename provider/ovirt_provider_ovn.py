@@ -131,8 +131,7 @@ def main():
     reconciler = gateway_reconciler.start(NeutronApi, neutron_write_lock)
 
     serve(_create_servers())
-    if reconciler:
-        reconciler.stop()
+    reconciler.stop()
     logging.shutdown()
 
 

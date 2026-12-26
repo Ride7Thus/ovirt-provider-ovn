@@ -20,6 +20,7 @@
 from __future__ import absolute_import
 
 import logging
+from collections import namedtuple
 from netaddr import IPNetwork
 from ovsdbapp.backend.ovs_idl.idlutils import RowNotFound
 import constants as ovnconst
@@ -31,7 +32,9 @@ from neutron.mappers.routers import RouterMapper
 from neutron.mappers.subnets import SubnetMapper
 from handlers.base_handler import BadRequestError
 from handlers.base_handler import ElementNotFoundError
+from ovirt_provider_config import GATEWAY_BINDING_HA_CHASSIS_GROUP
 from ovirt_provider_config import GATEWAY_SCHEDULER_STATIC
+from ovirt_provider_config_common import gateway_binding
 from ovirt_provider_config_common import gateway_chassis
 from ovirt_provider_config_common import gateway_chassis_max
 from ovirt_provider_config_common import gateway_nat_addresses
@@ -43,6 +46,12 @@ from neutron.api.base import NeutronApiBase
 # The resource APIs are mixins of NeutronApi and call each other through
 # it, which pylint can not see.
 # pylint: disable=no-member
+
+
+GatewayChange = namedtuple(
+    'GatewayChange',
+    ('router_id', 'lrp_name', 'current', 'binding', 'marker', 'model'),
+)
 
 
 class RouterGatewaysApi(NeutronApiBase):
@@ -191,7 +200,9 @@ class RouterGatewaysApi(NeutronApiBase):
         self.ovn_north.add_lrp(
             router_id, lrp_name, mac=mac, lrp_ip=port_ip, transaction=tx
         )
-        self._bind_new_gateway_port(lrp_name, tx, network_id=network_id)
+        self._bind_new_gateway_port(
+            lrp_name, router_id, tx, network_id=network_id
+        )
         self._connect_port_to_router(
             lsp_id,
             lrp_name,
@@ -211,7 +222,19 @@ class RouterGatewaysApi(NeutronApiBase):
             transaction=tx,
         )
 
-    def _remove_lr_gw_port(self, lr, ls_id, lrp_ip, transaction):
+    def _remove_lr_gw_port(
+        self, lr, ls_id, lrp_ip, transaction, replaced=False
+    ):
+        """
+        Remove what the router keeps of its external gateway; the router's
+        HA_Chassis_Group is deleted too, unless the gateway is replaced in
+        the same transaction (moved to another network or address) and the
+        new port reuses the group.
+        """
+        if not (
+            replaced and gateway_binding() == GATEWAY_BINDING_HA_CHASSIS_GROUP
+        ):
+            self._delete_router_ha_chassis_group(str(lr.uuid), transaction)
         self.ovn_north.remove_key_from_column(
             ovnconst.TABLE_LR,
             str(lr.uuid),
@@ -227,7 +250,21 @@ class RouterGatewaysApi(NeutronApiBase):
         )
         self._release_network_ip(ls_id, lrp_ip, transaction)
 
-    def _bind_new_gateway_port(self, lrp_name, transaction, network_id=None):
+    def _delete_router_ha_chassis_group(self, router_id, transaction):
+        """Delete the router's HA_Chassis_Group, if it has one."""
+        name = gw_scheduler.ha_chassis_group_name(router_id)
+        group = self.ovn_north.get_ha_chassis_group(name)
+        if (
+            group is not None
+            and group.external_ids.get(gw_scheduler.ROUTER_ID) == router_id
+        ):
+            self.ovn_north.delete_ha_chassis_group(
+                name, transaction=transaction
+            )
+
+    def _bind_new_gateway_port(
+        self, lrp_name, router_id, transaction, network_id=None
+    ):
         """
         Bind a gateway port created in this transaction to the configured
         gateway chassis, or to the ones the scheduler chooses for the
@@ -236,48 +273,84 @@ class RouterGatewaysApi(NeutronApiBase):
         """
         self._bind_gateway_port(
             lrp_name,
+            router_id,
             lambda: self.ovn_north.get_ls(ls_id=network_id),
             transaction,
         )
 
-    def _ensure_gateway_chassis(self, lrp_name):
+    def _ensure_gateway_chassis(self, lrp_name, router_id):
         """
-        Returns whether the router port is bound to a gateway chassis,
-        binding it to the configured or scheduled ones if needed.
+        Returns whether the gateway port of the router is bound to a gateway
+        chassis, binding it to the configured or scheduled ones if needed.
         """
         lrp = self.ovn_north.get_lrp(lrp_name=lrp_name)
         if self.ovn_north.lrp_has_gateway_chassis(lrp):
             return True
         return self._bind_gateway_port(
             lrp_name,
+            router_id,
             lambda: self._get_port_network(
                 self.ovn_north.get_lsp(lsp_id=lsp_id_from_lrp_name(lrp_name))
             ),
         )
 
-    def _bind_gateway_port(self, lrp_name, get_network, transaction=None):
+    def _bind_gateway_port(
+        self, lrp_name, router_id, get_network, transaction=None
+    ):
         """
-        Bind the port to the chassis of the configured scheduler; returns
-        whether there were chassis to bind it to. get_network returns the
-        port's external network; it is called only by the schedulers.
+        Bind the port to the chassis of the configured scheduler, stored in
+        the configured binding model; returns whether there were chassis to
+        bind it to. get_network returns the port's external network; it is
+        called only by the schedulers. static with Gateway_Chassis writes as
+        before the schedulers existed, without a marker.
         """
         scheduler = gateway_scheduler()
         if scheduler == GATEWAY_SCHEDULER_STATIC:
             chassis = gateway_chassis()
-            if chassis:
-                self.ovn_north.set_lrp_gateway_chassis(
-                    lrp_name, chassis, transaction=transaction
-                )
-            return bool(chassis)
-        chassis = self._schedule_gateway_chassis(scheduler, get_network())
-        if chassis:
+        else:
+            chassis = self._schedule_gateway_chassis(scheduler, get_network())
+        if not chassis:
+            return False
+        model = gateway_binding()
+        if (
+            scheduler == GATEWAY_SCHEDULER_STATIC
+            and model != GATEWAY_BINDING_HA_CHASSIS_GROUP
+        ):
+            self.ovn_north.set_lrp_gateway_chassis(
+                lrp_name, chassis, transaction=transaction
+            )
+        else:
+            self._write_binding(
+                router_id, lrp_name, chassis, scheduler, model, transaction
+            )
+        return True
+
+    def _write_binding(
+        self, router_id, lrp_name, chassis, marker, model, transaction
+    ):
+        """
+        Bind the gateway port of the router to exactly these chassis, in
+        the binding model, recording marker as the scheduler that chose
+        them; the binding in the other model is cleared.
+        """
+        if model == GATEWAY_BINDING_HA_CHASSIS_GROUP:
+            self.ovn_north.set_ha_chassis_group(
+                lrp_name,
+                gw_scheduler.ha_chassis_group_name(router_id),
+                chassis,
+                {
+                    gw_scheduler.ROUTER_ID: router_id,
+                    gw_scheduler.SCHEDULER_MARKER: marker,
+                },
+                transaction=transaction,
+            )
+        else:
             self.ovn_north.set_scheduled_gateway_chassis(
                 lrp_name,
                 chassis,
-                {gw_scheduler.SCHEDULER_MARKER: scheduler},
+                {gw_scheduler.SCHEDULER_MARKER: marker},
                 transaction=transaction,
             )
-        return bool(chassis)
 
     def _schedule_gateway_chassis(self, scheduler, network):
         """
@@ -298,7 +371,7 @@ class RouterGatewaysApi(NeutronApiBase):
             eligible,
             gateway_chassis_max(),
             gw_scheduler.compute_loads(
-                gw_scheduler.ordered_chassis(lrp.gateway_chassis)
+                gw_scheduler.port_binding(lrp)
                 for lrp in self._list_router_ports()
             ),
         )
@@ -315,23 +388,22 @@ class RouterGatewaysApi(NeutronApiBase):
     def reconcile_gateway_chassis(self):
         """
         Bring the gateway ports of the routers the provider owns in line
-        with the scheduler and the southbound chassis
+        with the binding model, the scheduler and the southbound chassis,
+        and delete the provider's HA_Chassis_Groups no port uses any more
         (docs/specs/gateway_scheduler.md, "Reconciliation"), in one
-        transaction. Returns the number of ports changed, None if the
-        southbound db is not available and nothing was done. Does nothing
-        with the static scheduler.
+        transaction. Returns the number of ports and groups changed, None
+        if a scheduler is configured but the southbound db is not
+        available, in which case only the binding model is applied.
         """
         scheduler = gateway_scheduler()
-        if scheduler == GATEWAY_SCHEDULER_STATIC:
-            return 0
-        chassis_rows = ovn_connection.list_chassis()
-        if chassis_rows is None:
-            return None
+        model = gateway_binding()
+        chassis_rows = None
+        if scheduler != GATEWAY_SCHEDULER_STATIC:
+            chassis_rows = ovn_connection.list_chassis()
         allowed = gateway_chassis()
         count = gateway_chassis_max()
         loads = gw_scheduler.compute_loads(
-            gw_scheduler.ordered_chassis(lrp.gateway_chassis)
-            for lrp in self._list_router_ports()
+            gw_scheduler.port_binding(lrp) for lrp in self._list_router_ports()
         )
         networks = {
             str(lsp.name): ls
@@ -341,37 +413,53 @@ class RouterGatewaysApi(NeutronApiBase):
         changes = []
         for lr in self.ovn_north.list_lr():
             change = self._plan_gateway_port(
-                scheduler, lr, chassis_rows, allowed, count, loads, networks
+                scheduler,
+                model,
+                lr,
+                chassis_rows,
+                allowed,
+                count,
+                loads,
+                networks,
             )
             if change:
                 changes.append(change)
-        if not changes:
-            return 0
-        with self.tx_manager.transaction() as tx:
-            for _, lrp_name, _, binding in changes:
-                self.ovn_north.set_scheduled_gateway_chassis(
-                    lrp_name,
-                    binding,
-                    {gw_scheduler.SCHEDULER_MARKER: scheduler},
-                    transaction=tx,
-                )
-        for router_id, lrp_name, current, binding in changes:
-            logging.info(
-                'Router %s: gateway port %s moved from chassis %s to %s',
-                router_id,
-                lrp_name,
-                ','.join(current) or '(none)',
-                ','.join(binding),
-            )
-        return len(changes)
+        stale = self._stale_ha_chassis_groups(changes, model)
+        if changes or stale:
+            with self.tx_manager.transaction() as tx:
+                for change in changes:
+                    self._write_binding(
+                        change.router_id,
+                        change.lrp_name,
+                        change.binding,
+                        change.marker,
+                        model,
+                        tx,
+                    )
+                for group in stale:
+                    self.ovn_north.delete_ha_chassis_group(
+                        group.name, transaction=tx
+                    )
+            self._log_gateway_changes(changes, stale, model)
+        if scheduler != GATEWAY_SCHEDULER_STATIC and chassis_rows is None:
+            return None
+        return len(changes) + len(stale)
 
     def _plan_gateway_port(
-        self, scheduler, lr, chassis_rows, allowed, count, loads, networks
+        self,
+        scheduler,
+        model,
+        lr,
+        chassis_rows,
+        allowed,
+        count,
+        loads,
+        networks,
     ):
         """
-        (router id, port name, current chassis, new chassis) for the
-        gateway port of the router, None if it is to be left alone. Moves
-        the port's binding in loads to the new chassis.
+        The GatewayChange of the gateway port of the router, None if it is
+        to be left alone. Moves the port's binding in loads to the new
+        chassis. chassis_rows is None when there is nothing to schedule.
         """
         gw_lsp_id = lr.external_ids.get(RouterMapper.OVN_ROUTER_GATEWAY_PORT)
         network = networks.get(str(gw_lsp_id)) if gw_lsp_id else None
@@ -388,19 +476,95 @@ class RouterGatewaysApi(NeutronApiBase):
                 gw_lsp_id,
             )
             return None
-        owner = gw_scheduler.binding_owner(lrp, allowed)
-        current = gw_scheduler.ordered_chassis(lrp.gateway_chassis)
-        eligible = gw_scheduler.eligible_chassis(
-            chassis_rows, self._get_physical_network(network), allowed
-        )
+        router_id = str(lr.uuid)
+        owner = gw_scheduler.binding_owner(lrp, allowed, router_id)
+        current = gw_scheduler.port_binding(lrp)
+        current_model = gw_scheduler.port_model(lrp)
+        eligible = None
+        if chassis_rows is not None:
+            eligible = gw_scheduler.eligible_chassis(
+                chassis_rows, self._get_physical_network(network), allowed
+            )
         gw_scheduler.update_loads(loads, current, -1)
-        binding = gw_scheduler.plan_binding(
-            scheduler, owner, current, eligible, count, loads
+        plan = gw_scheduler.plan_port(
+            scheduler,
+            model,
+            owner,
+            current_model,
+            current,
+            eligible,
+            count,
+            loads,
         )
-        gw_scheduler.update_loads(loads, binding or current, 1)
-        if binding is None:
+        binding = plan[0] if plan else current
+        gw_scheduler.update_loads(loads, binding, 1)
+        if plan is None:
             return None
-        return str(lr.uuid), lrp.name, current, binding
+        return GatewayChange(
+            router_id,
+            lrp.name,
+            current,
+            binding,
+            scheduler if plan[1] else gw_scheduler.binding_marker(lrp),
+            current_model,
+        )
+
+    def _stale_ha_chassis_groups(self, changes, model):
+        """
+        The provider's HA_Chassis_Groups (with ovirt_router_id) that no
+        router port references after the changes: of deleted routers, of
+        removed gateways, of bindings moved to Gateway_Chassis. A group the
+        changes write is kept.
+        """
+        released = set()
+        written = set()
+        for change in changes:
+            if model == GATEWAY_BINDING_HA_CHASSIS_GROUP:
+                written.add(
+                    gw_scheduler.ha_chassis_group_name(change.router_id)
+                )
+            elif change.model == GATEWAY_BINDING_HA_CHASSIS_GROUP:
+                released.add(change.lrp_name)
+        referenced = {
+            gw_scheduler.port_group(lrp).name
+            for lrp in self._list_router_ports()
+            if gw_scheduler.port_group(lrp) is not None
+            and lrp.name not in released
+        }
+        return [
+            group
+            for group in self.ovn_north.list_ha_chassis_groups()
+            if group.external_ids.get(gw_scheduler.ROUTER_ID)
+            and group.name not in referenced
+            and group.name not in written
+        ]
+
+    @staticmethod
+    def _log_gateway_changes(changes, stale, model):
+        for change in changes:
+            if change.binding != change.current:
+                logging.info(
+                    'Router %s: gateway port %s moved from chassis %s to %s',
+                    change.router_id,
+                    change.lrp_name,
+                    ','.join(change.current) or '(none)',
+                    ','.join(change.binding),
+                )
+            if change.model and change.model != model:
+                logging.info(
+                    'Router %s: binding of gateway port %s moved from %s '
+                    'to %s',
+                    change.router_id,
+                    change.lrp_name,
+                    change.model,
+                    model,
+                )
+        for group in stale:
+            logging.info(
+                'Deleted HA_Chassis_Group %s of router %s, no port uses it',
+                group.name,
+                group.external_ids.get(gw_scheduler.ROUTER_ID),
+            )
 
     @staticmethod
     def _snat_flag_external_ids(enable_snat):
@@ -452,7 +616,7 @@ class RouterGatewaysApi(NeutronApiBase):
             gw_lrp = self.ovn_north.get_lrp(
                 lsp_id=lr.external_ids[RouterMapper.OVN_ROUTER_GATEWAY_PORT]
             )
-            if not self._ensure_gateway_chassis(gw_lrp.name):
+            if not self._ensure_gateway_chassis(gw_lrp.name, router_id):
                 logging.warning(
                     'Router %s has SNAT enabled, but its external gateway '
                     'port %s is not bound to a gateway chassis: set '
