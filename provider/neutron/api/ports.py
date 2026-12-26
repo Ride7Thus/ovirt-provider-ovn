@@ -37,6 +37,7 @@ from neutron.mappers.ports import PortMapper
 from neutron.mappers.security_groups import SecurityGroupMapper
 from neutron.mappers.subnets import SubnetMapper
 from ovirt_provider_config_common import default_port_security_enabled
+from ovirt_provider_config_common import gateway_nat_addresses
 from ovirt_provider_config_common import ovs_version_29
 from ovndb.ovn_north import optionally_use_transactions
 from neutron.api.base import NeutronApiBase
@@ -422,7 +423,14 @@ class PortsApi(NeutronApiBase):
         Turn a switch port into the switch side of a router port. A port
         created in the same transaction has no DHCP options to clear, and
         python-ovs can not clear a column of a row it has not read yet.
+        The switch port of an external gateway gets nat-addresses when
+        configured (docs/specs/bgp_agent.md).
         """
+        options = {ovnconst.LSP_OPTION_ROUTER_PORT: router_port_name}
+        if is_external_gateway and gateway_nat_addresses():
+            options[ovnconst.LSP_OPTION_NAT_ADDRESSES] = (
+                ovnconst.NAT_ADDRESSES_ROUTER
+            )
         self._update_port_values(
             port=port,
             name=name,
@@ -438,10 +446,7 @@ class PortsApi(NeutronApiBase):
         transaction.add(
             self.ovn_north.create_ovn_update_command(ovnconst.TABLE_LSP, port)
             .add(ovnconst.ROW_LSP_TYPE, ovnconst.LSP_TYPE_ROUTER)
-            .add(
-                ovnconst.ROW_LSP_OPTIONS,
-                {ovnconst.LSP_OPTION_ROUTER_PORT: router_port_name},
-            )
+            .add(ovnconst.ROW_LSP_OPTIONS, options)
             .add(
                 ovnconst.ROW_LSP_ADDRESSES, [ovnconst.LSP_ADDRESS_TYPE_ROUTER]
             )

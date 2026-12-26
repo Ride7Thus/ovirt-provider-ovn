@@ -37,6 +37,7 @@ from neutron.mappers.subnets import SubnetMapper
 
 from ovndb.db_set_command import DbSetCommand
 from ovndb.exclude_ips_command import ExcludeIpsCommand
+from ovndb.gateway_chassis_command import SetGatewayChassisCommand
 from ovndb.ovn_security_groups import OvnSecurityGroupApi
 from ovndb.ovn_security_groups import SecurityGroupException
 from ovndb.ovn_security_groups import only_rules_with_allowed_actions
@@ -697,6 +698,23 @@ class OvnNorth(object):
                     lrp_name, chassis, priority=len(chassis_names) - index
                 )
                 for index, chassis in enumerate(chassis_names)
+            ],
+            transaction,
+        )
+
+    def set_scheduled_gateway_chassis(
+        self, lrp_name, chassis_names, external_ids, transaction=None
+    ):
+        """
+        Bind the router port to exactly the given chassis, the first one
+        having the highest priority, with external_ids on every row; other
+        chassis of the port are removed.
+        """
+        run_commands(
+            [
+                SetGatewayChassisCommand(
+                    self.idl, lrp_name, chassis_names, external_ids
+                )
             ],
             transaction,
         )

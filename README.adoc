@@ -97,7 +97,8 @@ ovn-remote:: The address used to connect to the OVN Northbound Database server. 
   _default:_ `tcp:127.0.0.1:6641`
 
 ovn-sb-remote:: The address of the OVN Southbound Database server, read only
-  for the operating status of load balancer members with a health monitor.
+  for the operating status of load balancer members with a health monitor
+  and for the chassis of the gateway schedulers (`ovn-gateway-scheduler`).
   Without it, monitored members are reported `ONLINE`. Uses the SSL files
   of `[SSL]` when `ovn-remote` is an ssl address. +
   The address is expected in the following format: +
@@ -116,6 +117,54 @@ port. This prevents MAC spoofing. +
 that port are also installed. +
   A newly created port will inherit the _port_security_enabled_ value from the network it is
 attached to *unless* the port itself overrides that attribute. +
+_default:_ `false`
+
+The external gateway port of a router has to be bound to OVN gateway
+chassis for SNAT and floating IPs to work; OVN runs the NAT on the chassis
+with the highest priority and fails over to the next one. See
+`docs/specs/gateway_scheduler.md`.
+
+ovn-gateway-scheduler:: How the chassis of a gateway port are chosen. +
+  `static`: the list `ovn-gateway-chassis`, in its order, for every router. +
+  `leastloaded`: from the OVN Southbound Database (`ovn-sb-remote` is
+  required), the chassis with the fewest gateway ports at each priority, so
+  that the active gateways are spread over the chassis. +
+  `chance`: from the OVN Southbound Database, chosen at random. +
+  A chassis is eligible when it declares itself a gateway, with
+  `ovs-vsctl set open . external_ids:ovn-cms-options=enable-chassis-as-gw`
+  on its host, and, for an external network with a physical network, maps
+  that network in `ovn-bridge-mappings`. With a scheduler, the bindings are
+  checked at startup and every `ovn-gateway-reschedule-interval` seconds:
+  chassis that are gone or no longer eligible are replaced, and bindings
+  with fewer than `ovn-gateway-chassis-max` chassis are filled up. Only
+  bindings the provider made are changed, including the ones `static` made
+  with the current `ovn-gateway-chassis`, which are scheduled anew once
+  when a scheduler is enabled; to hand over another binding, remove it with
+  `ovn-nbctl lrp-del-gateway-chassis`. +
+  _default:_ `static`
+
+ovn-gateway-chassis:: Comma separated OVN chassis names. With `static`, the
+  gateway chassis of every router, highest priority first; required for
+  SNAT and floating IPs. With a scheduler, if set, only these chassis are
+  eligible, in any order. +
+  _default:_ unset
+
+ovn-gateway-chassis-max:: With a scheduler, the maximum number of chassis a
+  gateway port is bound to. +
+  _default:_ `5`
+
+ovn-gateway-reschedule-interval:: With a scheduler, the seconds between two
+  checks of the bindings; `0` checks them only at startup. +
+  _default:_ `60`
+
+ovn-gateway-nat-addresses:: Gives the switch port of every router gateway
+`options:nat-addresses=router`, as Neutron does. ovn-controller then sends
+gratuitous ARPs for the SNAT and floating IP addresses from the active
+gateway chassis, and ovn-northd lists them in the southbound
+`Port_Binding.nat_addresses`, where ovn-bgp-agent finds the floating IPs to
+announce (`docs/specs/bgp_agent.md`). New gateways get it when they are
+created, existing ones once after the provider starts. Turning the option
+off does not remove it from existing ports. +
 _default:_ `false`
 
 ### Section [METADATA]

@@ -48,6 +48,7 @@ _api_impl_lock = threading.Lock()
 
 OVN_SOUTHBOUND = 'OVN_Southbound'
 TABLE_SERVICE_MONITOR = 'Service_Monitor'
+TABLE_CHASSIS = 'Chassis'
 # After a failed attempt, the southbound db is not tried again for this long
 SB_RETRY_INTERVAL = 60
 
@@ -105,7 +106,8 @@ def _create_new_connection():
 def connect_sb():
     """
     The read-only connection to the southbound db, used for the status of
-    load balancer members. None if it is not configured or not reachable.
+    load balancer members and the chassis that can host router gateways.
+    None if it is not configured or not reachable.
     """
     global _sb_api, _sb_failed_at
     remote = ovn_sb_remote()
@@ -127,7 +129,9 @@ def connect_sb():
 
             configure_ssl_connection()
             idl = ovsdbapp.backend.ovs_idl.connection.OvsdbIdl.from_server(
-                remote, OVN_SOUTHBOUND, helper_tables=[TABLE_SERVICE_MONITOR]
+                remote,
+                OVN_SOUTHBOUND,
+                helper_tables=[TABLE_SERVICE_MONITOR, TABLE_CHASSIS],
             )
             _sb_api = OvnSbApiIdlImpl(
                 ovsdbapp.backend.ovs_idl.connection.Connection(
@@ -154,6 +158,35 @@ def list_service_monitors():
     except Exception:
         logging.exception('Can not read the OVN southbound db')
         return None
+
+
+def list_chassis():
+    """
+    Rows of the southbound Chassis table, None if the southbound db is not
+    configured, not reachable or disconnected: then the rows may be stale
+    or missing, and nothing must be concluded from them.
+    """
+    api = connect_sb()
+    if api is None:
+        return None
+    try:
+        if not _is_connected(api.idl):
+            return None
+        return api.db_list_rows(TABLE_CHASSIS).execute(check_error=True)
+    except Exception:
+        logging.exception('Can not read the OVN southbound db')
+        return None
+
+
+def _is_connected(idl):
+    """
+    Whether the IDL has its contents and is connected now. python-ovs has
+    no public call for the second part, so its session is asked.
+    """
+    if not idl.has_ever_connected():
+        return False
+    session = getattr(idl, '_session', None)
+    return session is None or session.is_connected()
 
 
 def configure_ssl_connection():
