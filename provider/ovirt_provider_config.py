@@ -119,6 +119,8 @@ DEFAULT_OVN_METADATA_ENABLED = False
 # ports, the first one having the highest priority.
 KEY_NETWORK_GATEWAY_CHASSIS = 'ovn-gateway-chassis'
 DEFAULT_NETWORK_GATEWAY_CHASSIS = ''
+KEY_NETWORK_GATEWAY_NAT_ADDRESSES = 'ovn-gateway-nat-addresses'
+DEFAULT_NETWORK_GATEWAY_NAT_ADDRESSES = False
 
 CONFIG_SECTION_OVIRT = 'OVIRT'
 KEY_OVIRT_HOST = 'ovirt-host'

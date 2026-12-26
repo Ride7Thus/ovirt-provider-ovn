@@ -118,6 +118,16 @@ that port are also installed. +
 attached to *unless* the port itself overrides that attribute. +
 _default:_ `false`
 
+ovn-gateway-nat-addresses:: Gives the switch port of every router gateway
+`options:nat-addresses=router`, as Neutron does. ovn-controller then sends
+gratuitous ARPs for the SNAT and floating IP addresses from the active
+gateway chassis, and ovn-northd lists them in the southbound
+`Port_Binding.nat_addresses`, where ovn-bgp-agent finds the floating IPs to
+announce (`docs/specs/bgp_agent.md`). New gateways get it when they are
+created, existing ones once after the provider starts. Turning the option
+off does not remove it from existing ports. +
+_default:_ `false`
+
 ### Section [METADATA]
 The OVN side of the metadata service of ovirt-ovn-metadata-agent, which serves
 VM metadata at `169.254.169.254`. A network with `ovn_metadata_enabled` and an
