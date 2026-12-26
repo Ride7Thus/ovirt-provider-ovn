@@ -126,6 +126,47 @@ jobs:
           name: rpm-${{ matrix.shortcut }}
           path: exported-artifacts
 
+  # A tag gets a GitHub release with the RPMs built above: those of the
+  # AlmaLinux builds of el8, el9 and el10, the python3.12 dependency RPMs of
+  # el8 and el9, the source tarball and SHA256SUMS. A second run of the
+  # same tag replaces the files of the existing release.
+  release:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v7
+
+      - name: Download RPMs
+        uses: actions/download-artifact@v7
+        with:
+          pattern: rpm-el*-alma
+          path: artifacts
+
+      - name: Collect release files
+        run: >-
+          automation/collect_release_assets.sh release
+          artifacts/rpm-el8-alma artifacts/rpm-el9-alma artifacts/rpm-el10-alma
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" release/* --clobber
+          else
+            IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ovirt-provider-ovn:$TAG"
+            gh release create "$TAG" release/* --verify-tag \
+              --title "$TAG" --generate-notes \
+              --notes "RPMs built by CI for el8, el9 and el10. On el8 and el9
+          install the python3.12-* RPMs of the same el version as well.
+          Container image: \`$IMAGE\`."
+          fi
+
   # Publishing to the oVirt COPR needs the oVirt organization secrets, so it
   # only runs in the upstream repository, not in forks.
   publish-rpms:

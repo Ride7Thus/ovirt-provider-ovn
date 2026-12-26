@@ -79,4 +79,5 @@ Nothing is installed on the host: no pip, no virtualenv. Everything runs in cont
 
 1. In a `release/<version>` branch, set `VERSION` in the `Makefile` and add a `%changelog` entry to `ovirt-provider-ovn.spec.in` (`* <date> <name> <<email>> - <version>-1`); commit as `build: ovirt-provider-ovn-<version>-1`, PR, merge.
 2. Tag the merge commit on `master` with `<version>` (or `<version>-<n>` for release `n`) and push the tag. `build.yml` takes the RPM release from the tag; untagged builds get a `.<timestamp>.git<hash>` suffix.
-3. `publish-rpms` runs only in the `oVirt` organization; in this fork a tag only builds the RPMs in CI.
+3. For a tag, `build.yml` (job `release`) creates the GitHub release with the RPMs of the AlmaLinux el8/el9/el10 builds, the python3.12 dependency RPMs, the tarball and `SHA256SUMS` (`automation/collect_release_assets.sh`); a rerun replaces the files. `image.yml` pushes `ghcr.io/<owner>/ovirt-provider-ovn:<tag>` and `:latest`, and `:master` for each push to master; pull requests only build the image. A new ghcr package may start private: make it public once in its package settings.
+4. `publish-rpms` (COPR) runs only in the `oVirt` organization.

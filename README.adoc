@@ -25,6 +25,43 @@ endorsed by Red Hat or by the oVirt project. Files with such changes carry
 the notice "Copyright 2026 the ovirt-provider-ovn contributors"; the license
 stays GPL-2.0-or-later.
 
+Installation
+------------
+Each release of this fork is a tag; its GitHub release
+(https://github.com/Ride7Thus/ovirt-provider-ovn/releases) has the RPMs that
+CI built from the tag attached:
+
+* `ovirt-provider-ovn-<version>.el{8,9,10}.noarch.rpm`, the provider, and
+  `ovirt-provider-ovn-driver-<version>.el{8,9,10}.noarch.rpm`, the driver for
+  the hosts, with their source RPMs and the source tarball;
+* `python3.12-*.el{8,9}.noarch.rpm`: on el8 and el9 the provider runs on
+  Python 3.12, and these are its Python dependencies, which the distribution
+  does not ship for 3.12. Install those of the same el version together with
+  the provider;
+* `SHA256SUMS`, checked with `sha256sum -c --ignore-missing SHA256SUMS`.
+
+The Open vSwitch and OVN packages the RPMs require (`ovirt-openvswitch*`,
+`ovirt-python-openvswitch`) come from the oVirt repositories, for example:
+
+ dnf install ./ovirt-provider-ovn-<version>.el9.noarch.rpm \
+     ./python3.12-*.el9.noarch.rpm
+
+The provider is also published as a container image for linux/amd64, built
+from the `Dockerfile` in the repository root:
+
+* `ghcr.io/ride7thus/ovirt-provider-ovn:<tag>` for each release, and `:latest`
+  for the newest one;
+* `ghcr.io/ride7thus/ovirt-provider-ovn:master` for the current master branch.
+
+The image runs only the provider, not OVN. Its configuration goes to
+`/etc/ovirt-provider-ovn/conf.d/*.conf` (at least `ovn-remote` in
+`[OVN REMOTE]`, see below; it takes the IP address of OVN central, not a host
+or container name), and it logs to the container's stdout:
+
+ docker run -d -p 9696:9696 -p 35357:35357 -p 9876:9876 \
+     -v /etc/ovirt-provider-ovn/conf.d:/etc/ovirt-provider-ovn/conf.d:ro \
+     ghcr.io/ride7thus/ovirt-provider-ovn:<tag>
+
 Configuration
 -------------
 The configuration of the ovirt-provider-ovn service is read from
