@@ -41,6 +41,7 @@ from handlers.keystone import TokenHandler
 from handlers.load_balancer import LoadBalancerHandler
 from handlers.neutron import NeutronHandler
 from handlers.neutron import _write_lock as neutron_write_lock
+from neutron import gateway_reconciler
 from neutron import startup_sync
 from neutron.neutron_api import NeutronApi
 from ovirt_provider_config_common import ssl_ciphers_string
@@ -127,8 +128,11 @@ def main():
     ovirt_provider_config.load()
     auth.init()
     startup_sync.start(NeutronApi, neutron_write_lock)
+    reconciler = gateway_reconciler.start(NeutronApi, neutron_write_lock)
 
     serve(_create_servers())
+    if reconciler:
+        reconciler.stop()
     logging.shutdown()
 
 

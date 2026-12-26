@@ -174,7 +174,7 @@ class TestGatewayChassis(object):
         api.ovn_north.lrp_has_gateway_chassis.return_value = False
         assert api._ensure_gateway_chassis(unbound.name)
         api.ovn_north.set_lrp_gateway_chassis.assert_called_once_with(
-            unbound.name, ['ch1', 'ch2']
+            unbound.name, ['ch1', 'ch2'], transaction=None
         )
 
     @mock.patch('neutron.api.router_gateways.gateway_chassis', return_value=[])

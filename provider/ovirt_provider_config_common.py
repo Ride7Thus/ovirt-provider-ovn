@@ -35,7 +35,11 @@ from ovirt_provider_config import DEFAULT_DHCP_DEFAULT_IPV6_ADDRESS_MODE
 from ovirt_provider_config import DEFAULT_DHCP_SERVER_MAC
 from ovirt_provider_config import DEFAULT_KEYSTONE_PORT
 from ovirt_provider_config import DEFAULT_NETWORK_GATEWAY_CHASSIS
+from ovirt_provider_config import DEFAULT_NETWORK_GATEWAY_CHASSIS_MAX
 from ovirt_provider_config import DEFAULT_NETWORK_GATEWAY_NAT_ADDRESSES
+from ovirt_provider_config import DEFAULT_NETWORK_GATEWAY_RESCHEDULE_INTERVAL
+from ovirt_provider_config import DEFAULT_NETWORK_GATEWAY_SCHEDULER
+from ovirt_provider_config import GATEWAY_SCHEDULERS
 from ovirt_provider_config import DEFAULT_NETWORK_PORT_SECURITY_ENABLED
 from ovirt_provider_config import CONFIG_SECTION_METADATA
 from ovirt_provider_config import KEY_OVN_METADATA_ENABLED_DEFAULT
@@ -67,7 +71,10 @@ from ovirt_provider_config import KEY_DHCP_SERVER_MAC
 from ovirt_provider_config import KEY_HTTPS_ENABLED
 from ovirt_provider_config import KEY_KEYSTONE_PORT
 from ovirt_provider_config import KEY_NETWORK_GATEWAY_CHASSIS
+from ovirt_provider_config import KEY_NETWORK_GATEWAY_CHASSIS_MAX
 from ovirt_provider_config import KEY_NETWORK_GATEWAY_NAT_ADDRESSES
+from ovirt_provider_config import KEY_NETWORK_GATEWAY_RESCHEDULE_INTERVAL
+from ovirt_provider_config import KEY_NETWORK_GATEWAY_SCHEDULER
 from ovirt_provider_config import KEY_NETWORK_PORT_SECURITY_ENABLED
 from ovirt_provider_config import KEY_NEUTRON_PORT
 from ovirt_provider_config import KEY_NOVA_PORT
@@ -390,6 +397,61 @@ def gateway_nat_addresses():
         KEY_NETWORK_GATEWAY_NAT_ADDRESSES,
         DEFAULT_NETWORK_GATEWAY_NAT_ADDRESSES,
     )
+
+
+def gateway_scheduler():
+    """
+    How the chassis of a gateway port are chosen; raises ValueError for an
+    unknown value.
+    """
+    value = ovirt_provider_config.get(
+        CONFIG_SECTION_NETWORK,
+        KEY_NETWORK_GATEWAY_SCHEDULER,
+        DEFAULT_NETWORK_GATEWAY_SCHEDULER,
+    ).strip()
+    if value not in GATEWAY_SCHEDULERS:
+        raise ValueError(
+            f'[{CONFIG_SECTION_NETWORK}] {KEY_NETWORK_GATEWAY_SCHEDULER} '
+            f'must be one of {", ".join(GATEWAY_SCHEDULERS)}, not "{value}"'
+        )
+    return value
+
+
+def gateway_chassis_max():
+    """
+    The maximum number of chassis a scheduler binds a gateway port to;
+    raises ValueError unless it is at least 1.
+    """
+    value = ovirt_provider_config.getint(
+        CONFIG_SECTION_NETWORK,
+        KEY_NETWORK_GATEWAY_CHASSIS_MAX,
+        DEFAULT_NETWORK_GATEWAY_CHASSIS_MAX,
+    )
+    if value < 1:
+        raise ValueError(
+            f'[{CONFIG_SECTION_NETWORK}] {KEY_NETWORK_GATEWAY_CHASSIS_MAX} '
+            f'must be at least 1, not {value}'
+        )
+    return value
+
+
+def gateway_reschedule_interval():
+    """
+    Seconds between two reconciliations of the gateway chassis, 0 for none
+    after the one at startup; raises ValueError for a negative value.
+    """
+    value = ovirt_provider_config.getint(
+        CONFIG_SECTION_NETWORK,
+        KEY_NETWORK_GATEWAY_RESCHEDULE_INTERVAL,
+        DEFAULT_NETWORK_GATEWAY_RESCHEDULE_INTERVAL,
+    )
+    if value < 0:
+        raise ValueError(
+            f'[{CONFIG_SECTION_NETWORK}] '
+            f'{KEY_NETWORK_GATEWAY_RESCHEDULE_INTERVAL} must not be '
+            f'negative, not {value}'
+        )
+    return value
 
 
 def url_filter_exception():
