@@ -26,7 +26,10 @@ missing ones, naming new rows `<port>_<chassis>` as ovsdbapp does (ovn-nbctl
 uses `<port>-<chassis>`; rows are matched by chassis, not by name).
 Gateway_Chassis is not a root table: rows no longer referenced are
 deleted by OVSDB. The port's gateway_chassis column is verified, so a
-concurrent change by another client makes the transaction try again.
+concurrent change by another client makes the transaction try again. A
+HA_Chassis_Group the port references is unreferenced: ovn-northd uses only
+the group when both are set. The group itself is a root table and is
+deleted by the caller (ovn_north.delete_ha_chassis_group()).
 
 The port may have been inserted by the same transaction (a new router
 gateway): python-ovs then raises AttributeError for the columns not set
@@ -83,3 +86,5 @@ class SetGatewayChassisCommand(BaseCommand):
             external_ids = dict(getattr(row, 'external_ids', None) or {})
             external_ids.update(self.external_ids)
             row.external_ids = external_ids
+        if getattr(lrp, ovnconst.ROW_LRP_HA_CHASSIS_GROUP, None):
+            setattr(lrp, ovnconst.ROW_LRP_HA_CHASSIS_GROUP, [])

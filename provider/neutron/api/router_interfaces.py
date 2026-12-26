@@ -284,8 +284,13 @@ class RouterInterfacesApi(NeutronApiBase):
         return result
 
     def _delete_router_interface_by_port(
-        self, router_id, port_id, transaction
+        self, router_id, port_id, transaction, replaced=False
     ):
+        """
+        Delete the router port and its switch port; replaced is True when
+        it is the gateway port and a new gateway is added in the same
+        transaction.
+        """
         lsp = self.ovn_north.get_lsp(lsp_name=port_id)
         validate.port_is_connected_to_router(lsp)
         self._validate_interface_not_used_by_floatingips(router_id, lsp)
@@ -309,7 +314,9 @@ class RouterInterfacesApi(NeutronApiBase):
 
         lr_gw_port = lr.external_ids.get(RouterMapper.OVN_ROUTER_GATEWAY_PORT)
         if port_id == lr_gw_port:
-            self._remove_lr_gw_port(lr, ls_id, lrp_ip, transaction)
+            self._remove_lr_gw_port(
+                lr, ls_id, lrp_ip, transaction, replaced=replaced
+            )
         return RouterInterface(
             id=router_id,
             ls_id=ls_id,

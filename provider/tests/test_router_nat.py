@@ -160,7 +160,7 @@ class TestGatewayChassis(object):
     def test_bound_port_left_alone(self):
         api = make_api()
         setup_router(api, make_lr([GW_LRP]))
-        assert api._ensure_gateway_chassis(GW_LRP.name)
+        assert api._ensure_gateway_chassis(GW_LRP.name, ROUTER_ID)
         api.ovn_north.set_lrp_gateway_chassis.assert_not_called()
 
     @mock.patch(
@@ -172,7 +172,7 @@ class TestGatewayChassis(object):
         unbound = GW_LRP._replace(gateway_chassis=[])
         api.ovn_north.get_lrp.return_value = unbound
         api.ovn_north.lrp_has_gateway_chassis.return_value = False
-        assert api._ensure_gateway_chassis(unbound.name)
+        assert api._ensure_gateway_chassis(unbound.name, ROUTER_ID)
         api.ovn_north.set_lrp_gateway_chassis.assert_called_once_with(
             unbound.name, ['ch1', 'ch2'], transaction=None
         )
@@ -184,7 +184,7 @@ class TestGatewayChassis(object):
             gateway_chassis=[]
         )
         api.ovn_north.lrp_has_gateway_chassis.return_value = False
-        assert not api._ensure_gateway_chassis(GW_LRP.name)
+        assert not api._ensure_gateway_chassis(GW_LRP.name, ROUTER_ID)
 
 
 class TestRouterDependencies(object):

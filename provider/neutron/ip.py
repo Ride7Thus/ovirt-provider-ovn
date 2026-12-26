@@ -61,10 +61,26 @@ def _get_all_macs(ports, get_macs):
     return [str(get_macs(port)) for port in ports]
 
 
-def random_unique_mac(ls_ports, router_ports):
+def _nat_external_macs(nats):
+    macs = []
+    for nat in nats:
+        value = getattr(nat, 'external_mac', None)
+        if isinstance(value, str):
+            value = [value]
+        macs.extend(str(mac) for mac in value or ())
+    return macs
+
+
+def random_unique_mac(ls_ports, router_ports, nats=(), reserved=()):
+    """
+    A random locally administered MAC used by none of the switch ports,
+    router ports, external_macs of the NAT entries and the reserved MACs.
+    """
     all_macs = set().union(
         _get_all_macs(ls_ports, lambda p: get_port_mac(p)),
         _get_all_macs(router_ports, lambda p: p['mac']),
+        _nat_external_macs(nats),
+        reserved,
     )
 
     for _ in range(99):

@@ -18,12 +18,14 @@
 
 from __future__ import absolute_import
 
+import logging
 import threading
 import uuid
 from collections import namedtuple
 from datetime import datetime
 from netaddr import IPNetwork
 import constants as ovnconst
+import neutron.gateway_scheduler as gw_scheduler
 import neutron.ip as ip_utils
 from handlers.base_handler import BadRequestError
 from handlers.base_handler import ConflictError
@@ -34,6 +36,7 @@ from neutron.mappers.subnets import SubnetMapper
 from neutron.mappers.floating_ips import FloatingipMapper
 from neutron.mappers.floating_ips import FloatingIP
 from neutron.api.base import NeutronApiBase
+from ovirt_provider_config_common import distributed_floating_ip
 
 
 # The resource APIs are mixins of NeutronApi and call each other through
@@ -50,7 +53,22 @@ FloatingIpTarget = namedtuple(
 )
 
 
+FloatingIpNatChange = namedtuple(
+    'FloatingIpNatChange',
+    ['floatingip', 'nat', 'logical_port', 'external_mac', 'new_values'],
+)
+
+
 _floatingip_allocation_lock = threading.Lock()
+
+_unmapped_chassis_warned = set()
+
+
+def _optional(value):
+    """The value of an optional column: python-ovs reads it as a list."""
+    if isinstance(value, (list, tuple)):
+        return value[0] if value else None
+    return value or None
 
 
 class FloatingIpsApi(NeutronApiBase):
@@ -228,7 +246,7 @@ class FloatingIpsApi(NeutronApiBase):
                 f'floating IP network {floatingip_network_id}'
             )
         gw_lrp = self.ovn_north.get_lrp(lsp_id=gw_port_id)
-        if not self._ensure_gateway_chassis(gw_lrp.name):
+        if not self._ensure_gateway_chassis(gw_lrp.name, router_id):
             raise BadRequestError(
                 f'The external gateway of router {router_id} is not bound '
                 'to a gateway chassis. Set ovn-gateway-chassis in the '
@@ -256,7 +274,13 @@ class FloatingIpsApi(NeutronApiBase):
             return False
         return self._is_lb_vip_port(port)
 
-    def _add_floatingip_nat(self, floatingip_ip, target, transaction):
+    def _add_floatingip_nat(
+        self, floatingip_ip, target, transaction, external_mac=None
+    ):
+        """
+        Add the dnat_and_snat entry of the floating IP; with external_mac it
+        is distributed: NATed on the chassis of the target port.
+        """
         # A floating IP of a load balancer VIP is no NAT entry, but one more
         # VIP of the load balancer (LbSyncCommand)
         if self._is_lb_vip_port_id(target.port_id):
@@ -266,8 +290,46 @@ class FloatingIpsApi(NeutronApiBase):
             nat_type=ovnconst.NAT_BOTH,
             external_ip=floatingip_ip,
             logical_ip=target.logical_ip,
+            logical_port=target.port_id if external_mac else None,
+            external_mac=external_mac,
             transaction=transaction,
         )
+
+    def _is_distributable(self, floatingip_network):
+        """
+        Whether floating IPs of the network are distributed: with
+        ovn-distributed-floating-ip, on a network with a physical network,
+        which the chassis of the VMs can reach.
+        """
+        return (
+            distributed_floating_ip()
+            and self._get_physical_network(floatingip_network) is not None
+        )
+
+    def _distributed_nat_mac(
+        self, floatingip_network, target, external_ids, new_values, reserved=()
+    ):
+        """
+        The external_mac of the floating IP's NAT entry for target, None
+        when the entry is centralized or there is none (load balancer VIP).
+        A floating IP keeps its MAC for its lifetime, in its external_ids;
+        one that has none yet gets a new one in new_values, unique among the
+        ports, the NAT entries and the reserved MACs.
+        """
+        if not self._is_distributable(
+            floatingip_network
+        ) or self._is_lb_vip_port_id(target.port_id):
+            return None
+        mac = external_ids.get(FloatingipMapper.OVN_FLOATINGIP_EXTERNAL_MAC)
+        if not mac:
+            mac = ip_utils.random_unique_mac(
+                self.ovn_north.list_lsp(),
+                self.ovn_north.list_lrp(),
+                self.ovn_north.list_nats(),
+                reserved,
+            )
+            new_values[FloatingipMapper.OVN_FLOATINGIP_EXTERNAL_MAC] = mac
+        return mac
 
     def _remove_floatingip_nat(self, floatingip_lsp, transaction):
         router_id = floatingip_lsp.external_ids.get(
@@ -382,6 +444,17 @@ class FloatingIpsApi(NeutronApiBase):
             mac = ip_utils.random_unique_mac(
                 self.ovn_north.list_lsp(), self.ovn_north.list_lrp()
             )
+            nat_mac = (
+                self._distributed_nat_mac(
+                    network,
+                    target,
+                    external_ids,
+                    external_ids,
+                    reserved=(mac,),
+                )
+                if target
+                else None
+            )
             with self.tx_manager.transaction() as tx:
                 self.ovn_north.add_floatingip(
                     floatingip_id,
@@ -391,7 +464,9 @@ class FloatingIpsApi(NeutronApiBase):
                     transaction=tx,
                 )
                 if target:
-                    self._add_floatingip_nat(floatingip_ip, target, tx)
+                    self._add_floatingip_nat(
+                        floatingip_ip, target, tx, external_mac=nat_mac
+                    )
                     self._sync_load_balancers_of_ports([target.port_id], tx)
         return self._get_floatingip(self._get_floatingip_lsp(floatingip_id))
 
@@ -414,14 +489,21 @@ class FloatingIpsApi(NeutronApiBase):
             elif kwargs['port_id'] is None:
                 self._disassociate_floatingip(lsp, tx, values)
             else:
-                network_id = str(self._get_port_network(lsp).uuid)
+                network = self._get_port_network(lsp)
                 target = self._get_floatingip_target(
-                    network_id, kwargs['port_id'], floatingip_id=lsp.name
+                    str(network.uuid),
+                    kwargs['port_id'],
+                    floatingip_id=lsp.name,
                 )
                 if not self._is_floatingip_associated_with(lsp, target):
                     self._remove_floatingip_nat(lsp, tx)
                     self._add_floatingip_nat(
-                        ip_utils.get_port_ip(lsp), target, tx
+                        ip_utils.get_port_ip(lsp),
+                        target,
+                        tx,
+                        external_mac=self._distributed_nat_mac(
+                            network, target, lsp.external_ids, values
+                        ),
                     )
                 values[FloatingipMapper.OVN_FLOATINGIP_PORT_ID] = (
                     target.port_id
@@ -458,6 +540,164 @@ class FloatingIpsApi(NeutronApiBase):
                 ],
                 tx,
             )
+
+    def _plan_floatingip_nats(self, chassis_rows=None):
+        """
+        The NAT entries of associated floating IPs to be made distributed or
+        centralized according to ovn-distributed-floating-ip
+        (docs/specs/gateway_scheduler.md, "Reconciliation", step 4), as
+        FloatingIpNatChange. Only centralized entries are distributed, and
+        only entries with the floating IP's own MAC are centralized: entries
+        distributed by others are left alone. With chassis_rows, a warning
+        is logged for a distributed floating IP whose port is requested on a
+        chassis without the physical network.
+        """
+        changes = []
+        reserved = set()
+        for lsp in self._list_floatingip_lsps():
+            change = self._plan_floatingip_nat(lsp, reserved, chassis_rows)
+            if change:
+                changes.append(change)
+        return changes
+
+    def _plan_floatingip_nat(self, lsp, reserved, chassis_rows):
+        external_ids = lsp.external_ids
+        port_id = external_ids.get(FloatingipMapper.OVN_FLOATINGIP_PORT_ID)
+        nat = self._get_floatingip_nat_row(lsp)
+        if nat is None:
+            return None
+        current_mac = _optional(nat.external_mac)
+        current_port = _optional(nat.logical_port)
+        stored = external_ids.get(FloatingipMapper.OVN_FLOATINGIP_EXTERNAL_MAC)
+        network = self._get_port_network(lsp)
+        if self._is_distributable(network):
+            if current_mac and current_mac != stored:
+                return None
+            self._warn_unmapped_chassis(lsp, port_id, network, chassis_rows)
+            new_values = {}
+            mac = self._distributed_nat_mac(
+                network,
+                FloatingIpTarget(port_id, None, None),
+                external_ids,
+                new_values,
+                reserved,
+            )
+            reserved.add(mac)
+            if current_mac == mac and current_port == port_id:
+                return None
+            return FloatingIpNatChange(lsp, nat, port_id, mac, new_values)
+        if stored and current_mac == stored:
+            return FloatingIpNatChange(lsp, nat, None, None, {})
+        return None
+
+    def _get_floatingip_nat_row(self, lsp):
+        """The dnat_and_snat entry of an associated floating IP, or None."""
+        external_ids = lsp.external_ids
+        router_id = external_ids.get(FloatingipMapper.OVN_FLOATINGIP_ROUTER_ID)
+        port_id = external_ids.get(FloatingipMapper.OVN_FLOATINGIP_PORT_ID)
+        floatingip_ip = ip_utils.get_port_ip(lsp)
+        if not (router_id and port_id and floatingip_ip):
+            return None
+        if self._is_lb_vip_port_id(port_id):
+            return None
+        try:
+            lr = self.ovn_north.get_lr(lr_id=router_id)
+        except ElementNotFoundError:
+            return None
+        return next(
+            (
+                nat
+                for nat in lr.nat
+                if nat.type == ovnconst.NAT_BOTH
+                and nat.external_ip == floatingip_ip
+            ),
+            None,
+        )
+
+    def _warn_unmapped_chassis(self, lsp, port_id, network, chassis_rows):
+        """
+        Log a warning when the floating IP's port is requested on a chassis
+        that does not map the physical network of the floating IP network:
+        the distributed floating IP does not work while the VM runs there.
+        Each floating IP, chassis and network is logged once.
+        """
+        if not chassis_rows:
+            return
+        try:
+            port = self.ovn_north.get_lsp(lsp_id=port_id)
+        except (ElementNotFoundError, BadRequestError):
+            return
+        requested = port.options.get(PortMapper.OVN_REQUESTED_CHASSIS)
+        chassis = next(
+            (
+                row
+                for row in chassis_rows
+                if requested and requested in (row.name, row.hostname)
+            ),
+            None,
+        )
+        physical_network = self._get_physical_network(network)
+        if chassis is None or physical_network in (
+            gw_scheduler.physical_networks(chassis)
+        ):
+            return
+        key = (str(lsp.name), chassis.name, physical_network)
+        if key in _unmapped_chassis_warned:
+            return
+        _unmapped_chassis_warned.add(key)
+        logging.warning(
+            'Floating IP %s is distributed, but its port %s is requested on '
+            'chassis %s, which does not map physical network %s in '
+            'ovn-bridge-mappings: the floating IP does not work there',
+            lsp.name,
+            port_id,
+            chassis.name,
+            physical_network,
+        )
+
+    def _write_floatingip_nat(self, change, transaction):
+        """Write a FloatingIpNatChange; the new MAC is kept by the IP."""
+        nat_uuid = change.nat.uuid
+        if change.external_mac:
+            transaction.add(
+                self.idl.db_set(
+                    ovnconst.TABLE_NAT,
+                    nat_uuid,
+                    (ovnconst.ROW_NAT_LOGICAL_PORT, change.logical_port),
+                    (ovnconst.ROW_NAT_EXTERNAL_MAC, change.external_mac),
+                )
+            )
+        else:
+            for column in (
+                ovnconst.ROW_NAT_LOGICAL_PORT,
+                ovnconst.ROW_NAT_EXTERNAL_MAC,
+            ):
+                transaction.add(
+                    self.idl.db_clear(ovnconst.TABLE_NAT, nat_uuid, column)
+                )
+        if change.new_values:
+            transaction.add(
+                self.idl.db_set(
+                    ovnconst.TABLE_LSP,
+                    change.floatingip.uuid,
+                    (ovnconst.ROW_LSP_EXTERNAL_IDS, change.new_values),
+                )
+            )
+
+    @staticmethod
+    def _log_floatingip_nat_changes(changes):
+        for change in changes:
+            if change.external_mac:
+                logging.info(
+                    'Floating IP %s distributed to the chassis of port %s',
+                    change.floatingip.name,
+                    change.logical_port,
+                )
+            else:
+                logging.info(
+                    'Floating IP %s centralized on the gateway chassis',
+                    change.floatingip.name,
+                )
 
     def _disassociate_port_floatingips(self, port_id, transaction):
         for lsp in self._list_floatingip_lsps():

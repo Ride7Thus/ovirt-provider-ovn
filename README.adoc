@@ -153,8 +153,43 @@ ovn-gateway-chassis-max:: With a scheduler, the maximum number of chassis a
   gateway port is bound to. +
   _default:_ `5`
 
-ovn-gateway-reschedule-interval:: With a scheduler, the seconds between two
-  checks of the bindings; `0` checks them only at startup. +
+ovn-gateway-binding:: How the binding of a gateway port is stored in the
+  OVN Northbound Database. +
+  `gateway_chassis`: `Gateway_Chassis` rows of the port, as before. +
+  `ha_chassis_group`: one `HA_Chassis_Group` per router, named
+  `ovirt-gw-<router id>`, with the same chassis and priorities, as newer
+  Neutron versions do. It is created with the gateway and deleted with the
+  gateway or the router, and kept when the gateway moves to another
+  network. +
+  The bindings are checked once at startup, whatever the options: after a
+  change of this option, the bindings the provider owns are moved to the
+  configured model, in both directions, with the same chassis in the same
+  order, so the active gateway stays; groups of the provider no router uses
+  any more are deleted. Owned are the bindings described under
+  `ovn-gateway-scheduler` and the groups whose `ovirt_router_id` is the
+  router's. +
+  _default:_ `gateway_chassis`
+
+ovn-distributed-floating-ip:: `true` makes the floating IPs of external
+  networks with a physical network distributed: OVN does their NAT on the
+  chassis of the VM, so their traffic enters and leaves the physical
+  network there instead of crossing the gateway chassis, as in Neutron.
+  SNAT of the subnets stays on the gateway chassis. Every host running VMs
+  with floating IPs then needs the external network's physical network in
+  its `ovn-bridge-mappings`; otherwise the floating IP does not work while
+  the VM runs there. With `ovn-sb-remote` set the provider logs a warning
+  for a VM port requested on such a host (`binding:host_id`, which becomes
+  `options:requested-chassis` with `ovs-version-2.9=true`). Floating IPs
+  of external networks without a physical network and of load balancer
+  VIPs stay centralized. A distributed floating IP gets a MAC of its own,
+  kept for its lifetime. The existing floating IPs are changed at startup,
+  in both directions; NAT entries distributed by others are left alone. +
+  _default:_ `false`
+
+ovn-gateway-reschedule-interval:: With a scheduler,
+  `ovn-gateway-binding=ha_chassis_group` or
+  `ovn-distributed-floating-ip=true`, the seconds between two runs of the
+  reconciliation; `0` runs it only at startup. +
   _default:_ `60`
 
 ovn-gateway-nat-addresses:: Gives the switch port of every router gateway

@@ -67,6 +67,7 @@ class FloatingipMapper(Mapper):
     OVN_FLOATINGIP_CREATE_TS = 'ovirt_created_at'
     OVN_FLOATINGIP_ROUTER_ID = 'ovirt_gateway_id'
     OVN_FLOATINGIP_PORT_ID = 'ovirt_fip_port_id'
+    OVN_FLOATINGIP_EXTERNAL_MAC = 'ovirt_floatingip_external_mac'
 
     # Marks the LSPs backing floating IPs. It is not reachable through the
     # REST API, unlike port names or device owners.
