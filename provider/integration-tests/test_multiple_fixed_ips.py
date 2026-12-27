@@ -355,12 +355,29 @@ def test_every_address_is_reachable(port):
         assert _wait_for(lambda: _pings(NEIGHBOUR[0], ip)), ip
 
 
-def test_switch_answers_arp_for_every_address(port, subnet):
-    flows = _controller(
-        f'ovn-sbctl lflow-list {subnet["network_id"]} | grep ls_in_arp_rsp'
+def _arp_responder_flows(network_id):
+    """ARP responder flows of the switch, read in the container of the SB DB.
+
+    The controller container reaches the SB DB over TCP and has no local
+    socket for ovn-sbctl, so the flows are listed where the DB runs.
+    """
+    return run_in_container(
+        os.environ['PROVIDER_CONTAINER_ID'],
+        f'ovn-sbctl lflow-list {network_id} | grep ls_in_arp_rsp || true',
     )
-    for ip in _ips(port):
-        assert f'arp.tpa == {ip} ' in flows, ip
+
+
+def _answers_arp_for(network_id, ips):
+    flows = _arp_responder_flows(network_id)
+    return all(f'arp.tpa == {ip} ' in flows for ip in ips)
+
+
+def test_switch_answers_arp_for_every_address(port, subnet):
+    ips = _ips(port)
+    network_id = subnet['network_id']
+    assert _wait_for(
+        lambda: _answers_arp_for(network_id, ips)
+    ), _arp_responder_flows(network_id)
 
 
 def test_floating_ip_leads_to_its_address(port, floating_ip, router):
