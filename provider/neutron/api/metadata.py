@@ -26,8 +26,6 @@ see: no-member is disabled for this module.
 
 from __future__ import absolute_import
 
-from ovsdbapp.backend.ovs_idl.idlutils import RowNotFound
-
 import constants as ovnconst
 import neutron.ip as ip_utils
 import neutron.metadata as metadata
@@ -154,30 +152,12 @@ class MetadataApi(NeutronApiBase):
         gateway = ip_utils.get_subnet_gateway(subnet)
         if metadata.is_usable_ip(ip, subnet.cidr) and ip != gateway:
             return ip
-        reserved = self._router_port_ips(ls)
-        reserved.update(metadata.ipam_reserved_ips(subnet.cidr))
-        return self._allocate_ip_address(ls, subnet, None, reserved=reserved)
-
-    def _router_port_ips(self, ls):
-        """
-        The IPs of the router ports of the network; the addresses of their
-        LSPs ('router') do not tell them.
-        """
-        ips = set()
-        for lsp in ls.ports:
-            if lsp.type != ovnconst.LSP_TYPE_ROUTER:
-                continue
-            lrp_name = lsp.options.get(ovnconst.LSP_OPTION_ROUTER_PORT)
-            if not lrp_name:
-                continue
-            try:
-                lrp = self.ovn_north.get_lrp(lrp_name=lrp_name)
-            except RowNotFound:
-                continue
-            ip = ip_utils.get_port_router_ip(lrp)
-            if ip:
-                ips.add(ip)
-        return ips
+        return self._allocate_ip_address(
+            ls,
+            subnet,
+            None,
+            reserved=metadata.ipam_reserved_ips(subnet.cidr),
+        )
 
 
 def is_metadata_enabled(ls):

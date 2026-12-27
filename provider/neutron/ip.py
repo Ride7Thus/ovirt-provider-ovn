@@ -41,8 +41,28 @@ def get_port_ip(lsp, lrp=None):
     return get_port_static_ip(lsp)
 
 
+def get_port_ips(lsp, lrp=None):
+    """
+    Every IP address of a switch port, in the order of its addresses: the
+    static ones, the dynamic one, or the address of the router port behind
+    a router type port (docs/specs/multiple_fixed_ips.md).
+    """
+    if not lsp.addresses:
+        return []
+    if 'router' in lsp.addresses[0]:
+        ip = get_port_router_ip(lrp)
+        return [ip] if ip else []
+    if 'dynamic' in lsp.addresses[0]:
+        return _get_ips_from_addresses(lsp.dynamic_addresses)
+    return _get_ips_from_addresses(lsp.addresses)
+
+
 def get_port_static_ip(port):
     return _get_ip_from_addresses(port.addresses)
+
+
+def get_port_static_ips(port):
+    return _get_ips_from_addresses(port.addresses)
 
 
 def get_port_dynamic_ip(port):
@@ -121,6 +141,16 @@ def _get_ip_from_addresses(addresses):
     return candidate if _is_valid_ip(candidate) else None
 
 
+def _get_ips_from_addresses(addresses):
+    if not addresses:
+        return []
+    return [
+        candidate
+        for candidate in addresses[0].split()[1:]
+        if _is_valid_ip(candidate)
+    ]
+
+
 def _is_valid_ip(candidate):
     try:
         IPAddress(candidate)
@@ -165,16 +195,25 @@ def is_ip_excluded(network, ip):
     return is_ip_in_ranges(ip, get_network_exclude_ranges(network))
 
 
-def get_network_used_ips(network):
-    return {
-        address
-        for address in (get_port_ip(port) for port in network.ports)
-        if address is not None
-    }
+def get_network_used_ips(network, router_port_of=None, skip_port=None):
+    """
+    The addresses of the switch ports of network, every address of each.
+    router_port_of maps a router type switch port to its router port, whose
+    address is used too; skip_port is left out (a port being updated).
+    """
+    used = set()
+    for port in network.ports:
+        if skip_port is not None and port.uuid == skip_port.uuid:
+            continue
+        lrp = router_port_of(port) if router_port_of else None
+        used.update(str(IPAddress(ip)) for ip in get_port_ips(port, lrp))
+    return used
 
 
 def is_ip_available_in_network(network, ip):
-    if ip in get_network_used_ips(network):
+    if not _is_valid_ip(ip):
+        return False
+    if str(IPAddress(ip)) in get_network_used_ips(network):
         return False
     return not is_ip_excluded(network, ip)
 

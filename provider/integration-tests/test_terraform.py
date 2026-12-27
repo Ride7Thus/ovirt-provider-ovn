@@ -18,14 +18,18 @@
 """
 Compatibility with the OpenStack provider of OpenTofu/Terraform
 (terraform-provider-openstack): networks (internal and with a physical
-network through segments), subnets, ports, security groups and rules,
-routers with an interface, an external gateway and a route, floating IPs
+network through segments), subnets, ports (one with several fixed IPs),
+security groups and rules, routers with an interface, an external gateway
+and a route, floating IPs (one bound to a chosen address of that port)
 and a load balancer with listener, pool, member and health monitor.
 
 What matters for these tools is that the provider reads back what it was
 given: after every apply, a plan must find nothing to change. The test
 applies a configuration, changes every resource in a second stage, reads
-them through data sources, imports them, and destroys them.
+them through data sources, imports them, and destroys them. Attributes the
+provider computes, such as all_fixed_ips after a change of fixed_ip, are
+read from the state: an output keeps their planned value until the next
+refresh.
 
 The binary is TF_BINARY, else tofu or terraform from PATH; without one the
 module is skipped. The provider is reached through the Keystone v2 URL in
@@ -125,6 +129,29 @@ resource "openstack_networking_port_v2" "port" {
   }
 }
 
+resource "openstack_networking_port_v2" "multi" {
+  name       = "${var.prefix}-multi"
+  network_id = openstack_networking_network_v2.net.id
+  fixed_ip {
+    subnet_id  = openstack_networking_subnet_v2.sub.id
+    ip_address = "10.70.0.70"
+  }
+  fixed_ip {
+    subnet_id  = openstack_networking_subnet_v2.sub.id
+    ip_address = "10.70.0.71"
+  }
+  fixed_ip {
+    subnet_id = openstack_networking_subnet_v2.sub.id
+  }
+  dynamic "fixed_ip" {
+    for_each = local.first ? [] : ["10.70.0.72"]
+    content {
+      subnet_id  = openstack_networking_subnet_v2.sub.id
+      ip_address = fixed_ip.value
+    }
+  }
+}
+
 resource "openstack_networking_network_v2" "ext" {
   name     = "${var.prefix}-ext"
   external = true
@@ -170,6 +197,18 @@ resource "openstack_networking_floatingip_v2" "fip" {
 resource "openstack_networking_floatingip_associate_v2" "fip" {
   floating_ip = openstack_networking_floatingip_v2.fip.address
   port_id     = openstack_networking_port_v2.port.id
+  depends_on  = [openstack_networking_router_interface_v2.iface]
+}
+
+resource "openstack_networking_floatingip_v2" "multi" {
+  pool       = openstack_networking_network_v2.ext.name
+  depends_on = [openstack_networking_subnet_v2.ext]
+}
+
+resource "openstack_networking_floatingip_associate_v2" "multi" {
+  floating_ip = openstack_networking_floatingip_v2.multi.address
+  port_id     = openstack_networking_port_v2.multi.id
+  fixed_ip    = local.first ? "10.70.0.71" : "10.70.0.70"
   depends_on  = [openstack_networking_router_interface_v2.iface]
 }
 
@@ -240,6 +279,12 @@ output "sub_cidr" {
 }
 output "port_ips" {
   value = data.openstack_networking_port_v2.port.all_fixed_ips
+}
+output "multi_ips" {
+  value = openstack_networking_port_v2.multi.all_fixed_ips
+}
+output "multi_fip_fixed_ip" {
+  value = openstack_networking_floatingip_associate_v2.multi.fixed_ip
 }
 output "port_up" {
   value = openstack_networking_port_v2.port.admin_state_up
@@ -387,11 +432,23 @@ def test_lifecycle(workspace):
     assert outputs['port_up'] is True
     assert outputs['router_id'] is True
     assert outputs['fip_port'] is True
+    given, allocated = outputs['multi_ips'][:2], outputs['multi_ips'][2:]
+    assert given == ['10.70.0.70', '10.70.0.71']
+    assert len(allocated) == 1 and allocated[0].startswith('10.70.0.')
+    assert allocated[0] not in given + ['10.70.0.1', '10.70.0.50']
+    assert outputs['multi_fip_fixed_ip'] == '10.70.0.71'
 
     workspace.stage = 2
     workspace.command('apply')
     workspace.assert_no_changes()
-    assert workspace.outputs()['port_up'] is False
+    outputs = workspace.outputs()
+    assert outputs['port_up'] is False
+    multi_ips = workspace.attribute(
+        'openstack_networking_port_v2.multi', 'all_fixed_ips'
+    )
+    assert multi_ips[:2] == given and multi_ips[3:] == ['10.70.0.72']
+    assert len(multi_ips) == 4
+    assert outputs['multi_fip_fixed_ip'] == '10.70.0.70'
 
     workspace.destroy()
 

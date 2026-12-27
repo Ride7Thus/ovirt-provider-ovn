@@ -19,18 +19,23 @@
 
 from __future__ import absolute_import
 
+import contextlib
 import logging
 import time
 import uuid
 
+from netaddr import IPAddress
+from netaddr import IPNetwork
 from ovsdbapp.backend.ovs_idl.idlutils import RowNotFound
 
 import constants as ovnconst
 import neutron.ip as ip_utils
 import neutron.metadata as metadata
 import neutron.validation as validate
+from handlers.base_handler import BadRequestError
 from handlers.base_handler import ConflictError
 from handlers.base_handler import ElementNotFoundError
+from neutron.mappers.base import RestDataError
 from neutron.mappers.networks import NetworkMapper
 from neutron.mappers.ports import NetworkPort
 from neutron.mappers.ports import PortMapper
@@ -41,6 +46,7 @@ from ovirt_provider_config_common import gateway_nat_addresses
 from ovirt_provider_config_common import ovs_version_29
 from ovndb.ovn_north import optionally_use_transactions
 from neutron.api.base import NeutronApiBase
+from neutron.api.base import address_allocation_lock
 
 
 # The resource APIs are mixins of NeutronApi and call each other through
@@ -78,6 +84,29 @@ class PortsApi(NeutronApiBase):
             time.sleep(DYNAMIC_ADDRESS_POLL_INTERVAL)
             lsp = self.ovn_north.get_lsp(lsp_id=lsp.name)
         return lsp
+
+    def _wait_for_pending_dynamic_addresses(self, network):
+        """
+        Return network once ovn-northd has given every port of it that asks
+        for a dynamic address its address, waiting at most
+        DYNAMIC_ADDRESS_TIMEOUT seconds in all. ovn-northd does not move a
+        dynamic address that a static address written later collides with,
+        so the provider has to see the dynamic addresses before it picks one
+        (docs/specs/multiple_fixed_ips.md, "Allocation").
+        """
+        deadline = time.monotonic() + DYNAMIC_ADDRESS_TIMEOUT
+        while any(self._awaits_dynamic_address(p) for p in network.ports):
+            if time.monotonic() >= deadline:
+                logging.warning(
+                    'Ports of network %s got no dynamic address from '
+                    'ovn-northd within %s seconds',
+                    network.uuid,
+                    DYNAMIC_ADDRESS_TIMEOUT,
+                )
+                break
+            time.sleep(DYNAMIC_ADDRESS_POLL_INTERVAL)
+            network = self.ovn_north.get_ls(ls_id=str(network.uuid))
+        return network
 
     @staticmethod
     def _awaits_dynamic_address(lsp):
@@ -159,7 +188,9 @@ class PortsApi(NeutronApiBase):
         security_groups=None,
         description=None,
     ):
-        with self.tx_manager.transaction() as tx:
+        with self._allocation_lock(
+            fixed_ips
+        ), self.tx_manager.transaction() as tx:
             port_id = self._create_port(name, network_id, transaction=tx)
             self._update_port_values(
                 port_id,
@@ -235,7 +266,13 @@ class PortsApi(NeutronApiBase):
                 f'The addresses of port {port_id} are used by a load '
                 'balancer and can not be changed'
             )
-        with self.tx_manager.transaction() as tx:
+        if fixed_ips is not None:
+            validate.fixed_ips_keep_floating_ip_addresses(
+                port_id, fixed_ips, self._port_floatingip_fixed_ips(port)
+            )
+        with self._allocation_lock(
+            fixed_ips
+        ), self.tx_manager.transaction() as tx:
             self._update_port_values(
                 port.uuid,
                 name,
@@ -256,6 +293,7 @@ class PortsApi(NeutronApiBase):
                         mac=mac,
                         fixed_ips=fixed_ips,
                         port_type=port.type,
+                        port=port,
                     ).build_command()
                 )
             self.update_port_security(
@@ -272,6 +310,10 @@ class PortsApi(NeutronApiBase):
     def _update_lsp_bound_lrp(self, port_id, fixed_ips):
         if not fixed_ips:
             return
+        if len(fixed_ips) > 1:
+            raise BadRequestError(
+                f'Router port {port_id} can have only one fixed IP'
+            )
         lrp = self.ovn_north.get_lrp(lsp_id=port_id)
         subnet = self.ovn_north.get_dhcp(lsp_id=port_id)
         validate.fixed_ip_matches_port_subnet(fixed_ips, subnet)
@@ -332,7 +374,13 @@ class PortsApi(NeutronApiBase):
         )
 
     def get_update_port_addr_command(
-        self, port_id, network_id, mac=None, fixed_ips=None, port_type=None
+        self,
+        port_id,
+        network_id,
+        mac=None,
+        fixed_ips=None,
+        port_type=None,
+        port=None,
     ):
         if port_type == ovnconst.LSP_TYPE_ROUTER:
             self._update_lsp_bound_lrp(port_id, fixed_ips)
@@ -354,7 +402,7 @@ class PortsApi(NeutronApiBase):
             if subnet:
                 self.update_port_subnet(db_set_command, subnet, ip_version)
                 mac += ' ' + self._get_port_addesses_suffix(
-                    network_id, fixed_ips
+                    network_id, fixed_ips, subnet=subnet, port=port
                 )
             else:
                 db_set_command.add(ovnconst.ROW_LSP_DHCPV4_OPTIONS, [])
@@ -391,22 +439,87 @@ class PortsApi(NeutronApiBase):
         if cmd:
             transaction.add(cmd)
 
-    def _get_port_addesses_suffix(self, network_id, fixed_ips):
+    def _get_port_addesses_suffix(
+        self, network_id, fixed_ips, subnet=None, port=None
+    ):
+        """
+        The addresses after the MAC: dynamic for no or one entry without an
+        address, the address of one entry, or the addresses of several
+        entries, the missing ones allocated by the provider, since
+        ovn-northd allocates one dynamic address per family
+        (docs/specs/multiple_fixed_ips.md). The addresses of port, the port
+        being updated, are not in use.
+        """
         if not fixed_ips:
             return ovnconst.LSP_ADDRESS_TYPE_DYNAMIC
-
-        # Only one fixed ip is supported for now
-        # OVN does allow multiple IP's, so support for multiple fixed ips
-        # can be added
-        # TODO: handle multiple fixed_ips
-        fixed_ip = fixed_ips[0]
-        ip = fixed_ip.get(PortMapper.REST_PORT_IP_ADDRESS)
+        network = self.ovn_north.get_ls(ls_id=network_id)
+        if len(fixed_ips) > 1:
+            return ' '.join(
+                self._allocate_port_ips(network, subnet, fixed_ips, port)
+            )
+        ip = fixed_ips[0].get(PortMapper.REST_PORT_IP_ADDRESS)
         if not ip:
             return ovnconst.LSP_ADDRESS_TYPE_DYNAMIC
-        validate.ip_available_in_network(
-            self.ovn_north.get_ls(ls_id=network_id), ip
-        )
+        self._validate_port_ip_available(network, ip, port)
         return ip
+
+    def _validate_port_ip_available(self, network, ip, port):
+        used = ip_utils.get_network_used_ips(
+            network, router_port_of=self._get_router_port_of, skip_port=port
+        )
+        if str(IPAddress(ip)) in used or ip_utils.is_ip_excluded(network, ip):
+            raise RestDataError(
+                f'The ip {ip} specified is already in use on '
+                f'network {str(network.uuid)}'
+            )
+
+    def _allocate_port_ips(self, network, subnet, fixed_ips, port):
+        """
+        The addresses of several fixed_ips entries, in their order: the
+        given ones checked, the missing ones picked from the free addresses
+        of the subnet. The caller holds address_allocation_lock.
+        """
+        network = self._wait_for_pending_dynamic_addresses(network)
+        cidr = IPNetwork(subnet.cidr)
+        given = [
+            fixed_ip.get(PortMapper.REST_PORT_IP_ADDRESS)
+            for fixed_ip in fixed_ips
+        ]
+        for ip in given:
+            if not ip:
+                continue
+            if not self._is_host_address(IPAddress(ip), cidr):
+                raise RestDataError(
+                    f'{ip} is not a valid IP address for subnet '
+                    f'{subnet.uuid} ({subnet.cidr})'
+                )
+            self._validate_port_ip_available(network, ip, port)
+        picked = [ip for ip in given if ip]
+        addresses = []
+        for ip in given:
+            if not ip:
+                ip = self._allocate_ip_address(
+                    network,
+                    subnet,
+                    None,
+                    reserved=picked,
+                    skip_port=port,
+                    wait_for_dynamic=False,
+                )
+                picked.append(ip)
+            addresses.append(ip)
+        return addresses
+
+    @staticmethod
+    def _allocation_lock(fixed_ips):
+        """
+        address_allocation_lock when the provider allocates addresses of
+        the port, so that allocation and commit are not interleaved with
+        another request's.
+        """
+        if fixed_ips and len(fixed_ips) > 1:
+            return address_allocation_lock
+        return contextlib.nullcontext()
 
     def _connect_port_to_router(
         self,

@@ -305,6 +305,46 @@ class TestPorts(object):
         listed = osc('port list --fixed-ip ip-address=10.40.0.56')
         assert ids(listed) == [port['id']]
 
+    def test_several_fixed_ips(self, network, subnet, cleanup):
+        port = osc(
+            'port create {} --network {} '
+            '--fixed-ip subnet={},ip-address=10.40.0.80 '
+            '--fixed-ip subnet={} --fixed-ip ip-address=10.40.0.82'.format(
+                unique('multi'), network['id'], subnet['id'], subnet['id']
+            )
+        )
+        cleanup('port delete ' + port['id'])
+        addresses = ids(port['fixed_ips'], 'ip_address')
+        assert len(addresses) == 3
+        assert {'10.40.0.80', '10.40.0.82'} < set(addresses)
+        assert {f['subnet_id'] for f in port['fixed_ips']} == {subnet['id']}
+        listed = osc('port list --fixed-ip ip-address=10.40.0.82')
+        assert ids(listed) == [port['id']]
+
+        osc(
+            'port set --fixed-ip ip-address=10.40.0.83 ' + port['id'],
+            output=False,
+        )
+        osc(
+            'port unset --fixed-ip subnet={},ip-address=10.40.0.80 {}'.format(
+                subnet['id'], port['id']
+            ),
+            output=False,
+        )
+        shown = ids(osc('port show ' + port['id'])['fixed_ips'], 'ip_address')
+        assert len(shown) == 3
+        assert '10.40.0.80' not in shown
+        assert {'10.40.0.82', '10.40.0.83'} < set(shown)
+
+    def test_duplicate_fixed_ip_is_refused(self, network, subnet):
+        error = osc_fails(
+            'port create {} --network {} --fixed-ip ip-address=10.40.0.84 '
+            '--fixed-ip ip-address=10.40.0.84'.format(
+                unique('dup'), network['id']
+            )
+        )
+        assert 'Duplicate IP address 10.40.0.84' in error
+
     def test_dynamic_address(self, network, subnet, cleanup):
         port = osc(
             'port create {} --network {}'.format(unique('dyn'), network['id'])
@@ -613,6 +653,39 @@ class TestFloatingIps(object):
 
         osc('floating ip unset --port ' + fip['id'], output=False)
         assert osc('floating ip show ' + fip['id'])['port_id'] is None
+
+    def test_fixed_ip_address(self, routed_port, external_subnet, cleanup):
+        port = routed_port['id']
+        osc('port set --fixed-ip ip-address=10.40.0.91 ' + port, output=False)
+        ext = external_subnet['network_id']
+        error = osc_fails('floating ip create {} --port {}'.format(ext, port))
+        assert 'multiple fixed IPv4 addresses' in error
+
+        fip = osc(
+            'floating ip create {} --port {} --fixed-ip-address '
+            '10.40.0.91'.format(ext, port)
+        )
+        cleanup('floating ip delete ' + fip['id'])
+        assert fip['fixed_ip_address'] == '10.40.0.91'
+        other = osc('floating ip create ' + ext)
+        cleanup('floating ip delete ' + other['id'])
+        osc(
+            'floating ip set --port {} --fixed-ip-address 10.40.0.90 '
+            '{}'.format(port, other['id']),
+            output=False,
+        )
+        listed = osc('floating ip list --port ' + port)
+        assert sorted(ids(listed)) == sorted([fip['id'], other['id']])
+
+        subnet_id = routed_port['fixed_ips'][0]['subnet_id']
+        unset = 'port unset --fixed-ip subnet={},ip-address={} {}'.format(
+            subnet_id, '10.40.0.91', port
+        )
+        assert 'associated to a floating ip' in osc_fails(unset)
+        osc('floating ip unset --port ' + fip['id'], output=False)
+        osc(unset, output=False)
+        shown = osc('port show ' + port)
+        assert ids(shown['fixed_ips'], 'ip_address') == ['10.40.0.90']
 
     def test_create_with_port(self, routed_port, external_subnet, cleanup):
         fip = osc(

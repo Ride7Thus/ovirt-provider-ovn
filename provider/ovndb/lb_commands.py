@@ -91,15 +91,17 @@ def _external_ids(row):
     return external_ids
 
 
-def _port_address(lsp):
+def _port_addresses(lsp):
+    """Every IP address of a switch port, none of a router type port."""
     if not _col(lsp, 'addresses'):
-        return None
+        return []
     if 'dynamic' in lsp.addresses[0]:
         dynamic = _col(lsp, 'dynamic_addresses')
-        return ip_utils.get_port_dynamic_ip(lsp) if dynamic else None
+        ip = ip_utils.get_port_dynamic_ip(lsp) if dynamic else None
+        return [ip] if ip else []
     if 'router' in lsp.addresses[0]:
-        return None
-    return ip_utils.get_port_static_ip(lsp)
+        return []
+    return ip_utils.get_port_static_ips(lsp)
 
 
 def _row(table, row_id):
@@ -179,7 +181,7 @@ class IdlTopology(lb_render.Topology):
                 continue
             if OVN_LB_HM_PORT in _external_ids(lsp):
                 continue
-            if _port_address(lsp) == address:
+            if address in _port_addresses(lsp):
                 return lsp.name
         return None
 

@@ -1426,7 +1426,8 @@ components:
           description: The chassis the port is requested on.
         fixed_ips:
           type: array
-          maxItems: 1
+          description: Every address of the port, all from the subnet of its
+            network; the VM gets the first one by DHCP.
           items:
             $ref: '#/components/schemas/FixedIp'
         port_security_enabled:
@@ -1456,7 +1457,17 @@ components:
           type: string
         fixed_ips:
           type: array
-          maxItems: 1
+          description: |
+            The addresses of the port, from the subnet of its network; on
+            update they replace the current ones. An entry with `ip_address`
+            takes that address, one without it a free address. One entry
+            without `ip_address` gives the port a dynamic address from OVN;
+            with several entries the provider picks the missing addresses.
+            An address given twice, an address in use by another port, more
+            than one entry for a router port or on a `dhcpv6-stateless`
+            subnet answer 400. An update that leaves out the address of an
+            associated floating IP answers 400, as in Neutron: disassociate
+            the floating IP first.
           items:
             type: object
             description: Needs at least one of `ip_address` and `subnet_id`.
@@ -1696,7 +1707,8 @@ components:
           $ref: '#/components/schemas/IpAddress'
         fixed_ip_address:
           type: [string, 'null']
-          description: The address of the associated port, null when not associated.
+          description: The address of the associated port the floating IP
+            leads to, null when not associated.
         subnet_id:
           type: [string, 'null']
           format: uuid
@@ -1757,8 +1769,7 @@ components:
           type: string
           maxLength: 64
         fixed_ip_address:
-          description: Not supported, any value but null or empty is rejected.
-          type: 'null'
+          $ref: '#/components/schemas/FloatingIpFixedIpAddress'
 
     FloatingIpUpdate:
       type: object
@@ -1774,8 +1785,17 @@ components:
           type: string
           maxLength: 64
         fixed_ip_address:
-          description: Not supported, any value but null or empty is rejected.
-          type: 'null'
+          $ref: '#/components/schemas/FloatingIpFixedIpAddress'
+
+    FloatingIpFixedIpAddress:
+      type: [string, 'null']
+      description: |
+        The IPv4 address of the port to associate with, as in Neutron:
+        required when the port has several IPv4 addresses (400 otherwise),
+        400 when the port does not have it or when `port_id` is not given;
+        409 when another floating IP is associated with the same address.
+        With the current port and another address, the floating IP moves to
+        that address.
 
     # Security groups
 

@@ -60,32 +60,59 @@ def fixed_ip_matches_port_subnet(fixed_ips, subnet):
                 fixed_ips=PortMapper.REST_PORT_FIXED_IPS,
             )
         )
-    fixed_ip_subnet_id = fixed_ips[0].get(PortMapper.REST_PORT_SUBNET_ID)
-    if fixed_ip_subnet_id and fixed_ip_subnet_id != str(subnet.uuid):
-        raise RestDataError(
-            '{subnet_id} specified in {fixed_ips} is different from the '
-            '{subnet_id} of the port\'s network'.format(
-                subnet_id=PortMapper.REST_PORT_SUBNET_ID,
-                fixed_ips=PortMapper.REST_PORT_FIXED_IPS,
+    for fixed_ip in fixed_ips:
+        fixed_ip_subnet_id = fixed_ip.get(PortMapper.REST_PORT_SUBNET_ID)
+        if fixed_ip_subnet_id and fixed_ip_subnet_id != str(subnet.uuid):
+            raise RestDataError(
+                '{subnet_id} specified in {fixed_ips} is different from the '
+                '{subnet_id} of the port\'s network'.format(
+                    subnet_id=PortMapper.REST_PORT_SUBNET_ID,
+                    fixed_ips=PortMapper.REST_PORT_FIXED_IPS,
+                )
             )
-        )
 
 
 def fixed_ips_require_stateful_dhcp(subnet, fixed_ips):
     if not fixed_ips:
         return
-    subnet_ip_address = fixed_ips[0].get(PortMapper.REST_PORT_IP_ADDRESS)
-    if (
+    automatic = (
         subnet.external_ids.get(SubnetMapper.OVN_IPV6_ADDRESS_MODE)
         == SubnetMapper.IPV6_ADDRESS_MODE_STATELESS
-        and subnet_ip_address
-    ):
-        raise BadRequestError(
-            'IPv6 address {ip} cannot be directly '
-            'assigned to a port on subnet {subnet_id} as the '
-            'subnet is configured for automatic addresses'.format(
-                ip=subnet_ip_address, subnet_id=subnet.uuid
+    )
+    if not automatic:
+        return
+    for fixed_ip in fixed_ips:
+        subnet_ip_address = fixed_ip.get(PortMapper.REST_PORT_IP_ADDRESS)
+        if subnet_ip_address:
+            raise BadRequestError(
+                'IPv6 address {ip} cannot be directly '
+                'assigned to a port on subnet {subnet_id} as the '
+                'subnet is configured for automatic addresses'.format(
+                    ip=subnet_ip_address, subnet_id=subnet.uuid
+                )
             )
+    if len(fixed_ips) > 1:
+        raise BadRequestError(
+            f'A port on subnet {subnet.uuid} can have only one fixed IP as '
+            'the subnet is configured for automatic addresses'
+        )
+
+
+def fixed_ips_keep_floating_ip_addresses(port_id, fixed_ips, fip_addresses):
+    """
+    As in Neutron (bug 1999209), the fixed_ips of a port update must keep
+    the address of every floating IP associated with the port; only the
+    ip_address values count.
+    """
+    kept = {
+        str(IPAddress(fixed_ip[PortMapper.REST_PORT_IP_ADDRESS]))
+        for fixed_ip in fixed_ips or []
+        if fixed_ip.get(PortMapper.REST_PORT_IP_ADDRESS)
+    }
+    if any(str(IPAddress(ip)) not in kept for ip in fip_addresses):
+        raise BadRequestError(
+            f'Cannot update the fixed_ips of the port {port_id}, because its '
+            'original fixed_ip has been associated to a floating ip'
         )
 
 

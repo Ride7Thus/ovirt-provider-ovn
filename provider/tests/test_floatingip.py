@@ -273,6 +273,7 @@ class TestFloatingipApi(object):
         assert removed_keys == {
             FloatingipMapper.OVN_FLOATINGIP_PORT_ID,
             FloatingipMapper.OVN_FLOATINGIP_ROUTER_ID,
+            FloatingipMapper.OVN_FLOATINGIP_FIXED_IP,
         }
         api.ovn_north.add_nat.assert_not_called()
 

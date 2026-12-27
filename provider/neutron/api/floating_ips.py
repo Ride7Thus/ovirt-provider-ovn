@@ -19,10 +19,10 @@
 from __future__ import absolute_import
 
 import logging
-import threading
 import uuid
 from collections import namedtuple
 from datetime import datetime
+from netaddr import IPAddress
 from netaddr import IPNetwork
 import constants as ovnconst
 import neutron.gateway_scheduler as gw_scheduler
@@ -36,6 +36,7 @@ from neutron.mappers.subnets import SubnetMapper
 from neutron.mappers.floating_ips import FloatingipMapper
 from neutron.mappers.floating_ips import FloatingIP
 from neutron.api.base import NeutronApiBase
+from neutron.api.base import address_allocation_lock
 from ovirt_provider_config_common import distributed_floating_ip
 
 
@@ -58,8 +59,6 @@ FloatingIpNatChange = namedtuple(
     ['floatingip', 'nat', 'logical_port', 'external_mac', 'new_values'],
 )
 
-
-_floatingip_allocation_lock = threading.Lock()
 
 _unmapped_chassis_warned = set()
 
@@ -199,11 +198,18 @@ class FloatingIpsApi(NeutronApiBase):
         return subnet
 
     def _get_floatingip_target(
-        self, floatingip_network_id, port_id, floatingip_id=None
+        self,
+        floatingip_network_id,
+        port_id,
+        floatingip_id=None,
+        fixed_ip_address=None,
     ):
         """
         Validates that port_id can be associated with a floating IP on
         floatingip_network_id and returns where the NAT entry has to go.
+        As in Neutron, a port with several IPv4 addresses needs
+        fixed_ip_address, and each address has at most one floating IP
+        (docs/specs/multiple_fixed_ips.md).
         """
         port = self._wait_for_dynamic_address(
             self.ovn_north.get_lsp(lsp_id=port_id)
@@ -217,9 +223,7 @@ class FloatingIpsApi(NeutronApiBase):
             raise BadRequestError(
                 f'Port {port_id} can not be associated with a floating IP'
             )
-        port_ip = ip_utils.get_port_ip(port)
-        if port_ip is None or ip_utils.get_ip_version(port_ip) != 'ip4':
-            raise BadRequestError(f'Port {port_id} has no IPv4 address')
+        port_ip = self._floatingip_port_address(port, fixed_ip_address)
 
         subnet = self._get_dhcp(port, self._get_port_network(port))
         router_id = (
@@ -254,16 +258,87 @@ class FloatingIpsApi(NeutronApiBase):
             )
 
         for other in self._list_floatingip_lsps():
-            if other.name != floatingip_id and other.external_ids.get(
-                FloatingipMapper.OVN_FLOATINGIP_PORT_ID
-            ) == str(port.name):
+            if (
+                other.name != floatingip_id
+                and other.external_ids.get(
+                    FloatingipMapper.OVN_FLOATINGIP_PORT_ID
+                )
+                == str(port.name)
+                and self._floatingip_fixed_ip(other, port) == port_ip
+            ):
                 raise ConflictError(
-                    f'Port {port_id} already has floating IP {other.name}'
+                    f'Fixed IP {port_ip} of port {port_id} already has '
+                    f'floating IP {other.name}'
                 )
 
         return FloatingIpTarget(
             port_id=str(port.name), router_id=str(lr.uuid), logical_ip=port_ip
         )
+
+    @staticmethod
+    def _floatingip_port_address(port, fixed_ip_address):
+        """The IPv4 address of port a floating IP is associated with."""
+        port_id = port.name
+        addresses = [
+            str(IPAddress(ip))
+            for ip in ip_utils.get_port_ips(port)
+            if ip_utils.get_ip_version(ip) == 'ip4'
+        ]
+        if fixed_ip_address:
+            address = str(IPAddress(fixed_ip_address))
+            if address not in addresses:
+                raise BadRequestError(
+                    f'Port {port_id} does not have fixed ip '
+                    f'{fixed_ip_address}'
+                )
+            return address
+        if not addresses:
+            raise BadRequestError(f'Port {port_id} has no IPv4 address')
+        if len(addresses) > 1:
+            raise BadRequestError(
+                f'Port {port_id} has multiple fixed IPv4 addresses. Must '
+                'provide a specific IPv4 address when assigning a floating IP'
+            )
+        return addresses[0]
+
+    def _floatingip_fixed_ip(self, floatingip_lsp, port=None):
+        """
+        The address of its port a floating IP is associated with: the one
+        stored at the association, else the logical_ip of its NAT entry,
+        else the first IPv4 address of port (floating IPs associated before
+        ports had several addresses).
+        """
+        stored = floatingip_lsp.external_ids.get(
+            FloatingipMapper.OVN_FLOATINGIP_FIXED_IP
+        )
+        if stored:
+            return str(IPAddress(stored))
+        nat = self._get_floatingip_nat_row(floatingip_lsp)
+        if nat is not None:
+            return str(IPAddress(nat.logical_ip))
+        return next(
+            (
+                str(IPAddress(ip))
+                for ip in (ip_utils.get_port_ips(port) if port else [])
+                if ip_utils.get_ip_version(ip) == 'ip4'
+            ),
+            None,
+        )
+
+    def _port_floatingip_fixed_ips(self, port):
+        """The addresses of port that floating IPs are associated with."""
+        return {
+            address
+            for address in (
+                self._floatingip_fixed_ip(lsp, port)
+                for lsp in self._list_floatingip_lsps()
+                if lsp.external_ids.get(
+                    FloatingipMapper.OVN_FLOATINGIP_PORT_ID
+                )
+                == str(port.name)
+            )
+            if address
+        }
 
     def _is_lb_vip_port_id(self, port_id):
         if not port_id:
@@ -391,6 +466,7 @@ class FloatingIpsApi(NeutronApiBase):
             remove_keys=(
                 FloatingipMapper.OVN_FLOATINGIP_PORT_ID,
                 FloatingipMapper.OVN_FLOATINGIP_ROUTER_ID,
+                FloatingipMapper.OVN_FLOATINGIP_FIXED_IP,
             ),
         )
 
@@ -403,6 +479,7 @@ class FloatingIpsApi(NeutronApiBase):
         port_id=None,
         description=None,
         floating_ip_address=None,
+        fixed_ip_address=None,
         **kwargs,
     ):
         network = self.ovn_north.get_ls(ls_id=network_id)
@@ -423,21 +500,18 @@ class FloatingIpsApi(NeutronApiBase):
             FloatingipMapper.OVN_FLOATINGIP_UPDATE_TS: now,
         }
         target = (
-            self._get_floatingip_target(str(network.uuid), port_id)
+            self._get_floatingip_target(
+                str(network.uuid), port_id, fixed_ip_address=fixed_ip_address
+            )
             if port_id
             else None
         )
         if target:
-            external_ids[FloatingipMapper.OVN_FLOATINGIP_PORT_ID] = (
-                target.port_id
-            )
-            external_ids[FloatingipMapper.OVN_FLOATINGIP_ROUTER_ID] = (
-                target.router_id
-            )
+            external_ids.update(self._association_external_ids(target))
 
         # The address is picked by the provider, so allocation and commit
         # have to be serialized to avoid handing out the same address twice.
-        with _floatingip_allocation_lock:
+        with address_allocation_lock:
             floatingip_ip = self._allocate_ip_address(
                 network, subnet, floating_ip_address
             )
@@ -494,6 +568,7 @@ class FloatingIpsApi(NeutronApiBase):
                     str(network.uuid),
                     kwargs['port_id'],
                     floatingip_id=lsp.name,
+                    fixed_ip_address=kwargs.get('fixed_ip_address'),
                 )
                 if not self._is_floatingip_associated_with(lsp, target):
                     self._remove_floatingip_nat(lsp, tx)
@@ -505,12 +580,7 @@ class FloatingIpsApi(NeutronApiBase):
                             network, target, lsp.external_ids, values
                         ),
                     )
-                values[FloatingipMapper.OVN_FLOATINGIP_PORT_ID] = (
-                    target.port_id
-                )
-                values[FloatingipMapper.OVN_FLOATINGIP_ROUTER_ID] = (
-                    target.router_id
-                )
+                values.update(self._association_external_ids(target))
                 self._set_floatingip_external_ids(lsp, tx, values)
             self._sync_load_balancers_of_ports(
                 [old_port_id, kwargs.get('port_id')], tx
@@ -518,14 +588,32 @@ class FloatingIpsApi(NeutronApiBase):
         return self._get_floatingip(self._get_floatingip_lsp(floatingip_id))
 
     @staticmethod
-    def _is_floatingip_associated_with(floatingip_lsp, target):
+    def _association_external_ids(target):
+        return {
+            FloatingipMapper.OVN_FLOATINGIP_PORT_ID: target.port_id,
+            FloatingipMapper.OVN_FLOATINGIP_ROUTER_ID: target.router_id,
+            FloatingipMapper.OVN_FLOATINGIP_FIXED_IP: target.logical_ip,
+        }
+
+    def _is_floatingip_associated_with(self, floatingip_lsp, target):
+        """
+        Whether the floating IP is associated with target as it is: the
+        same port and router, and a NAT entry, if any, on the same address.
+        A NAT entry left on an old address of the port is rewritten.
+        """
         external_ids = floatingip_lsp.external_ids
-        return (
+        if not (
             external_ids.get(FloatingipMapper.OVN_FLOATINGIP_PORT_ID)
             == target.port_id
             and external_ids.get(FloatingipMapper.OVN_FLOATINGIP_ROUTER_ID)
             == target.router_id
-        )
+        ):
+            return False
+        nat = self._get_floatingip_nat_row(floatingip_lsp)
+        if nat is not None:
+            return str(IPAddress(nat.logical_ip)) == target.logical_ip
+        stored = external_ids.get(FloatingipMapper.OVN_FLOATINGIP_FIXED_IP)
+        return not stored or str(IPAddress(stored)) == target.logical_ip
 
     def delete_floatingip(self, floatingip_id):
         lsp = self._get_floatingip_lsp(floatingip_id)

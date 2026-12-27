@@ -19,6 +19,8 @@
 
 from __future__ import absolute_import
 
+import threading
+
 from netaddr import IPAddress
 from netaddr import IPNetwork
 
@@ -33,6 +35,8 @@ from ovndb.ovn_north import OvnNorth
 # The resource APIs are mixins of NeutronApi and call each other through
 # it, which pylint can not see.
 # pylint: disable=no-member
+
+address_allocation_lock = threading.Lock()
 
 
 class NeutronApiBase(object):
@@ -65,18 +69,37 @@ class NeutronApiBase(object):
             return True
         return address not in (cidr.network, cidr.broadcast)
 
-    def _allocate_ip_address(self, network, subnet, requested_ip, reserved=()):
+    def _allocate_ip_address(
+        self,
+        network,
+        subnet,
+        requested_ip,
+        reserved=(),
+        skip_port=None,
+        wait_for_dynamic=True,
+    ):
         """
         Pick a free address of the subnet, or check that requested_ip is
-        free. reserved lists addresses already picked for the same
-        transaction.
+        free. Every address of every port of the network is in use, also
+        the router port behind a router type port. reserved lists addresses
+        already picked for the same transaction, skip_port is a port whose
+        addresses are not in use (the port being updated). The caller holds
+        address_allocation_lock until the transaction is committed. Ports
+        still waiting for their dynamic address from ovn-northd are waited
+        for first, unless the caller did already (wait_for_dynamic).
         """
+        if wait_for_dynamic:
+            network = self._wait_for_pending_dynamic_addresses(network)
         cidr = IPNetwork(subnet.cidr)
-        unavailable = ip_utils.get_network_used_ips(network)
-        unavailable.update(reserved)
+        unavailable = ip_utils.get_network_used_ips(
+            network,
+            router_port_of=self._get_router_port_of,
+            skip_port=skip_port,
+        )
+        unavailable.update(str(IPAddress(ip)) for ip in reserved)
         gateway = ip_utils.get_subnet_gateway(subnet)
         if gateway:
-            unavailable.add(gateway)
+            unavailable.add(str(IPAddress(gateway)))
         exclude_ranges = ip_utils.get_network_exclude_ranges(network)
 
         def is_free(address):
