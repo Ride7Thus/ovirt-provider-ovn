@@ -172,6 +172,20 @@ class TestFilters(object):
         filtered = filter_query_results(PORTS, {'id': ['b']})
         assert [p['id'] for p in filtered] == ['b']
 
+    @mock.patch('ovirt_provider_config._config', None)
+    def test_fields_and_paging_are_no_filters_by_default(self):
+        query = {
+            'fields': ['id', 'name'],
+            'limit': ['1'],
+            'page_reverse': ['true'],
+            'next': ['x'],
+            'previous': ['y'],
+        }
+        filtered = filter_query_results(PORTS, query)
+        assert [p['id'] for p in filtered] == ['a', 'b', 'c', 'd']
+        filtered = filter_query_results(PORTS, dict(query, id=['b']))
+        assert [p['id'] for p in filtered] == ['b']
+
     def test_port_of_a_vnic_by_device_id(self):
         ports = [dict(p, device_id=f'nic-{p["id"]}') for p in PORTS]
         filtered = filter_query_results(ports, {'device_id': ['nic-c']})

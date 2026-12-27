@@ -31,7 +31,9 @@ info:
     is used. A parameter that is no attribute of the resource matches no
     item, so the result is an empty list, except for the parameters listed
     in the `url_filter_exception` option of the provider configuration,
-    which are ignored.
+    which are ignored. By default these are `limit`, `page_reverse`,
+    `next`, `previous` and `fields`; `fields` does not limit the returned
+    attributes.
 
     ## Unknown attributes
 
