@@ -145,6 +145,14 @@ to OVN.
 
 
 %changelog
+* Sun Dec 27 2026 Ride7Thus <dred924@gmail.com> - 1.5.0-1
+- Allow several fixed IPs from the network's subnet on a port; the
+  missing addresses are allocated by the provider
+- Choose the fixed IP of a floating IP (fixed_ip_address), one floating
+  IP per address; refuse a port update that drops such an address
+- Ignore fields and paging parameters in list queries by default
+  (url-filter-exception), as current openstackclient sends fields=
+
 * Sat Dec 26 2026 Ride7Thus <dred924@gmail.com> - 1.4.0-1
 - Schedule router gateways on the OVN gateway chassis
   (ovn-gateway-scheduler static, leastloaded or chance;
