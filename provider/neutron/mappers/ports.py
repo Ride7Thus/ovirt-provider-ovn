@@ -22,6 +22,7 @@ from __future__ import absolute_import
 from collections import namedtuple
 from netaddr import AddrFormatError
 from netaddr import EUI
+from netaddr import IPAddress
 import neutron.ip as ip_utils
 from ovirt_provider_config_common import tenant_id
 from neutron.mappers.base import Mapper
@@ -170,18 +171,15 @@ class PortMapper(Mapper):
 
     @staticmethod
     def get_fixed_ips(lsp, dhcp_options, lrp):
-        ip_address = ip_utils.get_port_ip(lsp, lrp)
-        if ip_address:
-            return [
-                {
-                    PortMapper.REST_PORT_IP_ADDRESS: ip_address,
-                    PortMapper.REST_PORT_SUBNET_ID: (
-                        str(dhcp_options.uuid) if dhcp_options else None
-                    ),
-                }
-            ]
-
-        return []
+        """Every address of the port, in the order of its addresses."""
+        subnet_id = str(dhcp_options.uuid) if dhcp_options else None
+        return [
+            {
+                PortMapper.REST_PORT_IP_ADDRESS: ip_address,
+                PortMapper.REST_PORT_SUBNET_ID: subnet_id,
+            }
+            for ip_address in ip_utils.get_port_ips(lsp, lrp)
+        ]
 
     @staticmethod
     def validate_add_rest_input(rest_data):
@@ -229,39 +227,51 @@ class PortMapper(Mapper):
                         type=PortMapper.REST_PORT_FIXED_IPS
                     )
                 )
-            if len(fixed_ips) > 1:
-                raise RestDataError(
-                    'Specifying more then one {type} value is not allowed'.format(  # noqa: E501
-                        type=PortMapper.REST_PORT_FIXED_IPS
-                    )
+            for fixed_ip in fixed_ips:
+                PortMapper._validate_fixed_ip(fixed_ip)
+            PortMapper._validate_no_duplicate_ips(fixed_ips)
+
+    @staticmethod
+    def _validate_fixed_ip(fixed_ip):
+        if type(fixed_ip) is not dict:
+            raise RestDataError(
+                '{type} must be a dictionary containing {ip_addr} and '
+                '{subnet_id}'.format(
+                    type=PortMapper.REST_PORT_FIXED_IPS,
+                    ip_addr=PortMapper.REST_PORT_IP_ADDRESS,
+                    subnet_id=PortMapper.REST_PORT_SUBNET_ID,
                 )
-            if type(fixed_ips[0]) is not dict:
-                raise RestDataError(
-                    '{type} must be a dictionary containing {ip_addr} and '
-                    '{subnet_id}'.format(
-                        type=PortMapper.REST_PORT_FIXED_IPS,
-                        ip_addr=PortMapper.REST_PORT_IP_ADDRESS,
-                        subnet_id=PortMapper.REST_PORT_SUBNET_ID,
-                    )
+            )
+        if (
+            PortMapper.REST_PORT_IP_ADDRESS not in fixed_ip
+            and PortMapper.REST_PORT_SUBNET_ID not in fixed_ip
+        ):
+            raise RestDataError(
+                '{type} must contain at least the {ip_addr} or the '
+                '{subnet_id} element'.format(
+                    type=PortMapper.REST_PORT_FIXED_IPS,
+                    ip_addr=PortMapper.REST_PORT_IP_ADDRESS,
+                    subnet_id=PortMapper.REST_PORT_SUBNET_ID,
                 )
-            if (
-                PortMapper.REST_PORT_IP_ADDRESS not in fixed_ips[0]
-                and PortMapper.REST_PORT_SUBNET_ID not in fixed_ips[0]
-            ):
+            )
+        ip_addr = fixed_ip.get(PortMapper.REST_PORT_IP_ADDRESS)
+        if ip_addr is not None and ip_utils.get_ip_version(ip_addr) is None:
+            raise RestDataError('Invalid IP address: {}'.format(ip_addr))
+
+    @staticmethod
+    def _validate_no_duplicate_ips(fixed_ips):
+        seen = set()
+        for fixed_ip in fixed_ips:
+            ip_addr = fixed_ip.get(PortMapper.REST_PORT_IP_ADDRESS)
+            if ip_addr is None:
+                continue
+            address = IPAddress(ip_addr)
+            if address in seen:
                 raise RestDataError(
-                    '{type} must contain at least the {ip_addr} or the '
-                    '{subnet_id} element'.format(
-                        type=PortMapper.REST_PORT_FIXED_IPS,
-                        ip_addr=PortMapper.REST_PORT_IP_ADDRESS,
-                        subnet_id=PortMapper.REST_PORT_SUBNET_ID,
-                    )
+                    f'Duplicate IP address {ip_addr} in '
+                    f'{PortMapper.REST_PORT_FIXED_IPS}'
                 )
-            ip_addr = fixed_ips[0].get(PortMapper.REST_PORT_IP_ADDRESS)
-            if (
-                ip_addr is not None
-                and ip_utils.get_ip_version(ip_addr) is None
-            ):
-                raise RestDataError('Invalid IP address: {}'.format(ip_addr))
+            seen.add(address)
 
 
 class NetworkIdRequiredForPortDataError(RestDataError):

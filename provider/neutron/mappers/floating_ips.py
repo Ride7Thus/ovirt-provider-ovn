@@ -68,6 +68,7 @@ class FloatingipMapper(Mapper):
     OVN_FLOATINGIP_ROUTER_ID = 'ovirt_gateway_id'
     OVN_FLOATINGIP_PORT_ID = 'ovirt_fip_port_id'
     OVN_FLOATINGIP_EXTERNAL_MAC = 'ovirt_floatingip_external_mac'
+    OVN_FLOATINGIP_FIXED_IP = 'ovirt_fip_fixed_ip'
 
     # Marks the LSPs backing floating IPs. It is not reachable through the
     # REST API, unlike port names or device owners.
@@ -100,6 +101,11 @@ class FloatingipMapper(Mapper):
             kwargs['port_id'] = rest_data[
                 FloatingipMapper.REST_FLOATINGIP_PORT_ID
             ]
+        fixed_ip_address = rest_data.get(
+            FloatingipMapper.REST_FLOATINGIP_FIXED_IP
+        )
+        if fixed_ip_address:
+            kwargs['fixed_ip_address'] = fixed_ip_address
 
         if floatingip_id:
             return func(wrapped_self, floatingip_id=floatingip_id, **kwargs)
@@ -125,11 +131,10 @@ class FloatingipMapper(Mapper):
         if port is not None:
             port_rest_data = PortMapper.row2rest(port)
             port_id = port_rest_data[PortMapper.REST_PORT_ID]
-            fixed_ips = port_rest_data.get(PortMapper.REST_PORT_FIXED_IPS)
-            if fixed_ips:
-                fixed_ip_address = fixed_ips[0][
-                    PortMapper.REST_PORT_IP_ADDRESS
-                ]
+            fixed_ip_address = FloatingipMapper.associated_fixed_ip(
+                floatingip.external_ids,
+                port_rest_data.get(PortMapper.REST_PORT_FIXED_IPS),
+            )
             port_details = {
                 key: port_rest_data.get(key)
                 for key in FloatingipMapper.PORT_DETAILS_KEYS
@@ -176,6 +181,28 @@ class FloatingipMapper(Mapper):
         }
 
     @staticmethod
+    def associated_fixed_ip(external_ids, port_fixed_ips):
+        """
+        The address of the port a floating IP is associated with: the one
+        stored at the association, or, for floating IPs associated before
+        ports had several addresses, the first IPv4 address of the port.
+        """
+        stored = external_ids.get(FloatingipMapper.OVN_FLOATINGIP_FIXED_IP)
+        if stored:
+            return stored
+        return next(
+            (
+                fixed_ip[PortMapper.REST_PORT_IP_ADDRESS]
+                for fixed_ip in port_fixed_ips or []
+                if ip_utils.get_ip_version(
+                    fixed_ip[PortMapper.REST_PORT_IP_ADDRESS]
+                )
+                == 'ip4'
+            ),
+            None,
+        )
+
+    @staticmethod
     def validate_add_rest_input(rest_data):
         if not rest_data.get(FloatingipMapper.REST_FLOATINGIP_NETWORK_ID):
             raise FloatingNetworkIdRequiredError()
@@ -194,10 +221,16 @@ class FloatingipMapper(Mapper):
 
     @staticmethod
     def _validate_common(rest_data):
-        if rest_data.get(FloatingipMapper.REST_FLOATINGIP_FIXED_IP):
-            raise RestDataError(
-                'Selecting fixed_ip_address of a floating IP is not supported'
-            )
+        fixed_ip_address = rest_data.get(
+            FloatingipMapper.REST_FLOATINGIP_FIXED_IP
+        )
+        if fixed_ip_address:
+            if ip_utils.get_ip_version(fixed_ip_address) is None:
+                raise RestDataError(f'Invalid IP address: {fixed_ip_address}')
+            if not rest_data.get(FloatingipMapper.REST_FLOATINGIP_PORT_ID):
+                raise RestDataError(
+                    'fixed_ip_address cannot be specified without a port_id'
+                )
         description = rest_data.get(
             FloatingipMapper.REST_FLOATINGIP_DESCRIPTION
         )

@@ -98,3 +98,32 @@ Not planned yet:
 - Integration tests with more than one ovn-controller container; the
   scheduler, the HA chassis groups and distributed floating IPs are
   covered by unit tests and live checks only.
+
+## Several fixed IPs on a port: what is left
+
+`docs/specs/multiple_fixed_ips.md` is implemented. Open:
+
+- The provider allocates the addresses of a port with several entries
+  itself and holds `address_allocation_lock` while it does; it waits for
+  the ports of the network that wait for a dynamic address from
+  ovn-northd. A port created by another client of the NB DB, or by another
+  provider instance, whose row has not reached this provider's IDL yet can
+  still get the same address: northd does not move a dynamic address that
+  collides with a static one.
+- An address in use by another port is refused with 400; Neutron answers
+  409 (`IpAddressAlreadyAllocated`).
+- Several subnets per network, and so IPv4 and IPv6 addresses on one port;
+  allowed address pairs.
+
+## Floating IPs on an external network without a localnet port
+
+On an external network that is an overlay network (no physical network,
+so no localnet port), the switch's ARP responder answers for a floating IP
+with the MAC of the floating IP's own switch port, which is bound to no
+chassis, so a client on that network does not reach the floating IP. With
+a localnet port, as in real deployments, the gateway chassis answers and
+the floating IP works. `provider/integration-tests/test_multiple_fixed_ips.py`
+works around it with a static neighbour entry for the router gateway's MAC.
+Either such networks get no ARP responder entry for the floating IP port
+(its `addresses` stay empty or `unknown`), or they are documented as not
+usable for floating IPs.

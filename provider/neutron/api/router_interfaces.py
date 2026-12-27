@@ -179,6 +179,11 @@ class RouterInterfacesApi(NeutronApiBase):
     def _get_ip_netmask_for_lrp(self, lsp, lr_id, ls_cidr):
         lsp_ip = ip_utils.get_port_ip(lsp)
         validate.port_ip_for_router(lsp_ip, lsp, lr_id)
+        if len(ip_utils.get_port_ips(lsp)) > 1:
+            raise BadRequestError(
+                f'Unable to attach port {lsp.name} to router {lr_id}: a '
+                'router port can have only one fixed IP'
+            )
         validate.port_added_to_lr_must_have_subnet(
             ls_cidr, str(lsp.uuid), lr_id
         )

@@ -237,8 +237,24 @@ class TestNetworkResponses(object):
                 dhcp(),
                 SimpleNamespace(networks=['10.0.0.1/24']),
             ),
+            NetworkPort(
+                lsp(
+                    addresses=('fa:16:3e:00:00:01 10.0.0.7 10.0.0.8',),
+                    dynamic=(),
+                ),
+                ls(),
+                dhcp(),
+                None,
+            ),
         ],
-        ids=['dynamic', 'security-groups', 'static', 'no-address', 'router'],
+        ids=[
+            'dynamic',
+            'security-groups',
+            'static',
+            'no-address',
+            'router',
+            'several-addresses',
+        ],
     )
     def test_port(self, port):
         validate(NETWORK_SPEC, 'Port', PortMapper.row2rest(port))
@@ -267,8 +283,15 @@ class TestNetworkResponses(object):
             AddRouterInterfaceMapper.row2rest(interface),
         )
 
-    @pytest.mark.parametrize('associated', [False, True])
+    @pytest.mark.parametrize(
+        'associated', [False, True, 'second-address'], ids=str
+    )
     def test_floating_ip(self, associated):
+        fixed_ip = (
+            {'ovirt_fip_fixed_ip': '10.0.0.8'}
+            if associated == 'second-address'
+            else {}
+        )
         fip = lsp(
             addresses=('fa:16:3e:00:00:09 172.24.0.20',),
             dynamic=(),
@@ -276,11 +299,26 @@ class TestNetworkResponses(object):
             ovirt_floatingip_router_id=ROUTER_ID,
             ovirt_description='fip',
             ovirt_created_at='2026-12-03T10:00:00',
+            **fixed_ip,
         )
         fip.name = uid()
-        port = NetworkPort(lsp(), ls(), dhcp(), None) if associated else None
+        port = (
+            NetworkPort(
+                lsp(
+                    addresses=('fa:16:3e:00:00:01 10.0.0.7 10.0.0.8',),
+                    dynamic=(),
+                ),
+                ls(),
+                dhcp(),
+                None,
+            )
+            if associated
+            else None
+        )
         rest = FloatingipMapper.row2rest(FloatingIP(fip, ls(), dhcp(), port))
         validate(NETWORK_SPEC, 'FloatingIp', rest)
+        if associated == 'second-address':
+            assert rest['fixed_ip_address'] == '10.0.0.8'
 
     def test_security_group(self):
         group = SimpleNamespace(
@@ -641,6 +679,36 @@ FULL_REQUESTS = [
             'port_id': PORT_ID,
             'description': 'd',
         },
+    ),
+    (
+        'PortUpdate',
+        PortMapper.validate_update_rest_input,
+        {
+            'fixed_ips': [
+                {'ip_address': '10.0.0.5'},
+                {'subnet_id': SUBNET_ID},
+                {'subnet_id': SUBNET_ID, 'ip_address': '10.0.0.6'},
+            ],
+        },
+    ),
+    (
+        'FloatingIpCreate',
+        FloatingipMapper.validate_add_rest_input,
+        {
+            'floating_network_id': NET_ID,
+            'port_id': PORT_ID,
+            'fixed_ip_address': '10.0.0.6',
+        },
+    ),
+    (
+        'FloatingIpUpdate',
+        FloatingipMapper.validate_update_rest_input,
+        {'port_id': PORT_ID, 'fixed_ip_address': '10.0.0.6'},
+    ),
+    (
+        'FloatingIpUpdate',
+        FloatingipMapper.validate_update_rest_input,
+        {'port_id': None, 'fixed_ip_address': None},
     ),
 ]
 

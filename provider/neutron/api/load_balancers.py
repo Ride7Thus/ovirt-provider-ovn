@@ -47,7 +47,7 @@ from handlers.base_handler import BadRequestError
 from handlers.base_handler import ConflictError
 from handlers.base_handler import ElementNotFoundError
 from neutron.api.base import NeutronApiBase
-from neutron.api.floating_ips import _floatingip_allocation_lock
+from neutron.api.base import address_allocation_lock
 from neutron.mappers.base import RestDataError
 from neutron.mappers.floating_ips import FloatingipMapper
 from neutron.mappers.ports import PortMapper
@@ -233,7 +233,7 @@ class LoadBalancersApi(NeutronApiBase):
     def _save(self, vip_lsp, model):
         """Store a changed model of an existing load balancer."""
         self._validate_model(model)
-        with _floatingip_allocation_lock:
+        with address_allocation_lock:
             plan = self._health_check_port_plan({model['id']: model}, set())
             with self.tx_manager.transaction() as tx:
                 tx.add(
@@ -515,6 +515,11 @@ class LoadBalancersApi(NeutronApiBase):
             raise BadRequestError(
                 f'Port {port.name} can not be used as a load balancer VIP'
             )
+        if len(ip_utils.get_port_ips(port)) > 1:
+            raise BadRequestError(
+                f'Port {port.name} has several fixed IPs, a load balancer '
+                'VIP port must have one'
+            )
 
     def add_load_balancer(self, body):
         values = lbm.validate_body(
@@ -553,7 +558,7 @@ class LoadBalancersApi(NeutronApiBase):
         for listener in body.get('listeners') or []:
             self._model_add_listener(model, listener, now)
 
-        with _floatingip_allocation_lock:
+        with address_allocation_lock:
             reserved = set()
             if port is None:
                 address = self._allocate_ip_address(ls, subnet, address)
@@ -694,7 +699,7 @@ class LoadBalancersApi(NeutronApiBase):
                 f'Load balancer {lb_id} still has listeners or pools, '
                 'delete them first or use cascade=true'
             )
-        with _floatingip_allocation_lock:
+        with address_allocation_lock:
             plan = self._health_check_port_plan({lb_id: None}, set())
             with self.tx_manager.transaction() as tx:
                 if model.get('vip_port_owned', True):
