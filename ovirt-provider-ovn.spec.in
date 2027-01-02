@@ -145,6 +145,14 @@ to OVN.
 
 
 %changelog
+* Sat Jan 02 2027 Ride7Thus <dred924@gmail.com> - 1.6.1-1
+- Delete the rules of other security groups that refer to a deleted
+  group, as Neutron does; such rules left by earlier versions broke
+  GET /v2.0/security-groups with 404, they are left out of the reads and
+  deleted at startup
+- Build the RPMs on AlmaLinux 8, 9 and 10 only, and the container image
+  on AlmaLinux 9, with the provider on Python 3.12
+
 * Sat Jan 02 2027 Ride7Thus <dred924@gmail.com> - 1.6.0-1
 - Add the dns-integration extension with the native DNS of OVN
   ([NETWORK] ovn-dns-enabled, off by default): dns_domain of networks,
