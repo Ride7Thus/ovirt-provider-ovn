@@ -211,6 +211,9 @@ the first address only.
 So the VIP subnet needs a router for clients on it, as for every other
 client: without one nobody answers ARP for the VIP.
 
+The DNS name of a load balancer is the `dns_name` of its VIP port
+(`dns-integration`, see "Names of load balancers" in `docs/specs/dns.md`).
+
 ### Listener
 * `protocol` TCP, UDP or SCTP; HTTP, HTTPS, TERMINATED_HTTPS and PROMETHEUS
   answer 400. A protocol and port can be used once per load balancer; TCP
