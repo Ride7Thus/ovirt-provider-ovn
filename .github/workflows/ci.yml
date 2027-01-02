@@ -39,8 +39,8 @@ jobs:
   python312-deps:
     uses: ./.github/workflows/python312-deps.yml
 
-  # Unit tests on every target distribution, with the Python 3.12 stack the
-  # provider RPM runs on there.
+  # Unit tests on each EL version the RPMs are built for, one AlmaLinux
+  # each, with the Python 3.12 stack the provider RPM runs on there.
   unit-tests:
     name: unit-tests (${{ matrix.name }})
     needs: python312-deps
@@ -50,27 +50,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: rockylinux-8
-            el: '8'
-            image: quay.io/rockylinux/rockylinux:8
           - name: almalinux-8
             el: '8'
             image: quay.io/almalinuxorg/almalinux:8
-          - name: rockylinux-9
-            el: '9'
-            image: quay.io/rockylinux/rockylinux:9
           - name: almalinux-9
             el: '9'
             image: quay.io/almalinuxorg/almalinux:9
-          - name: centos-stream-9
-            el: '9'
-            image: quay.io/centos/centos:stream9
           - name: almalinux-10
             el: '10'
             image: quay.io/almalinuxorg/almalinux:10
-          - name: centos-stream-10
-            el: '10'
-            image: quay.io/centos/centos:stream10
     steps:
       - uses: actions/checkout@v7
       - name: Download python3.12 deps
@@ -84,6 +72,8 @@ jobs:
       - name: Run unit tests
         run: make unittest PYTHON="$(automation/provider_python.sh)"
 
+  # Integration tests on the EL version of the containers, 9, in the
+  # AlmaLinux 9 images of automation/containers.
   integration-tests:
     needs: python312-deps
     env:
@@ -93,11 +83,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tag: [ centos-9, centos-10, almalinux-9, almalinux-10 ]
+        tag: [ almalinux-9 ]
     steps:
       - uses: actions/checkout@v7
-      # The provider images are el9 or el10, see install_python312_deps in
-      # automation/create_it_env.sh.
+      # See install_python312_deps in automation/create_it_env.sh.
       - name: Download python3.12 deps
         uses: actions/download-artifact@v7
         with:

@@ -45,7 +45,7 @@ Never put Red Hat in the header of a new file.
 
 Nothing is installed on the host: no pip, no virtualenv. Everything runs in containers.
 
-- CI image (amd64): `automation/run_tests_in_container.sh` runs `make check unittest` in `quay.io/ovirt/ovirt-provider-ovn-tests:<el>`; `IMAGE_TAG=almalinux-10`, `CONTAINER_CMD=docker`, `CONTAINER_ARGS="--platform linux/amd64"` as needed.
+- CI image (amd64): `automation/run_tests_in_container.sh` runs `make check unittest` in `quay.io/ovirt/ovirt-provider-ovn-tests:almalinux-9` (`IMAGE_TAG`); `CONTAINER_CMD=docker`, `CONTAINER_ARGS="--platform linux/amd64"` as needed.
 - On an arm64 machine, build a throwaway image from `python:3.12` with `ovsdbapp==2.10.0 netaddr requests pytest mock requests-mock black flake8 pylint openapi-spec-validator pyyaml`, mount the tree and run `python -m pytest provider/tests` with `PYTHONPATH=provider`.
 - Before a commit, all of these must pass:
   - `black -l 79 -S --check provider driver`
@@ -54,7 +54,7 @@ Nothing is installed on the host: no pip, no virtualenv. Everything runs in cont
   - `PYTHONPATH=provider python automation/check_openapi.py`
   - the unit tests, including `provider/tests/test_openapi_contract.py`, which needs `jsonschema` and `pyyaml` (the `openapi` tox env runs it; without them it is skipped)
   
-  CI runs them on el8, el9 and el10, plus the integration tests.
+  CI runs the unit tests on AlmaLinux 8, 9 and 10, the EL versions the RPMs are built for, and the integration tests once, in the AlmaLinux 9 containers. Containers (the test images of `automation/containers/`, the ghcr image of the root `Dockerfile`) are on EL9 only, AlmaLinux 9.
 - Unit test style for new logic: build the API with `object.__new__(NeutronApi)` and `MagicMock` `idl`/`ovn_north`/`tx_manager` (see `tests/test_router_gateway.py`, `tests/test_metadata.py`), and assert on the commands added to the transaction. A new test must fail without the change.
 - The unit tests pass with ovsdbapp 2.x and 3.x. A test that mocks an ovsdbapp command class compares only the arguments the provider passes, because ovsdbapp adds optional ones (3.x added `tier` to `PgAclDelCommand`).
 - The `integration-tests` tox env does not use Ansible Galaxy, which was down for hours on 2026-12-26: `openvswitch.openvswitch` is installed from its GitHub tag (its `galaxy.yml` there says `2.3.0-dev`), the other collections (`openstack.cloud`, `community.general`, `ansible.utils`) come with the `ansible` pip package.
@@ -79,5 +79,5 @@ Nothing is installed on the host: no pip, no virtualenv. Everything runs in cont
 
 1. In a `release/<version>` branch, set `VERSION` in the `Makefile` and add a `%changelog` entry to `ovirt-provider-ovn.spec.in` (`* <date> <name> <<email>> - <version>-1`); commit as `build: ovirt-provider-ovn-<version>-1`, PR, merge.
 2. Tag the merge commit on `master` with `<version>` (or `<version>-<n>` for release `n`) and push the tag. `build.yml` takes the RPM release from the tag; untagged builds get a `.<timestamp>.git<hash>` suffix.
-3. For a tag, `build.yml` (job `release`) creates the GitHub release with the RPMs of the AlmaLinux el8/el9/el10 builds, the python3.12 dependency RPMs, the tarball and `SHA256SUMS` (`automation/collect_release_assets.sh`); a rerun replaces the files. `image.yml` pushes `ghcr.io/<owner>/ovirt-provider-ovn:<tag>` and `:latest`, and `:master` for each push to master; pull requests only build the image. A new ghcr package may start private: make it public once in its package settings.
+3. For a tag, `build.yml` (job `release`) creates the GitHub release with the RPMs of the AlmaLinux el8/el9/el10 builds, the python3.12 dependency RPMs, the tarball and `SHA256SUMS` (`automation/collect_release_assets.sh`); a rerun replaces the files. `image.yml` pushes `ghcr.io/<owner>/ovirt-provider-ovn:<tag>` (AlmaLinux 9, the provider on python3.12) and `:latest`, and `:master` for each push to master; pull requests only build the image. A new ghcr package may start private: make it public once in its package settings.
 4. `publish-rpms` (COPR) runs only in the `oVirt` organization.

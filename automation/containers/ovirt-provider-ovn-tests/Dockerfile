@@ -1,8 +1,8 @@
-ARG BASE_IMAGE=quay.io/centos/centos:stream9
+ARG BASE_IMAGE=quay.io/almalinuxorg/almalinux:9
 FROM ${BASE_IMAGE}
 LABEL maintainer="devel@ovirt.org" purpose="ovirt_provider_ovn_tests"
 
-ARG COPR_CHROOT=centos-stream-9-x86_64
+ARG COPR_CHROOT=rhel-9-x86_64
 
 RUN dnf -y install dnf-plugins-core epel-release \
     && \

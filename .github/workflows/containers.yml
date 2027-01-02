@@ -35,7 +35,7 @@ jobs:
           USERNAME: ${{ secrets.QUAY_USERNAME }}
           PASSWORD: ${{ secrets.QUAY_TOKEN }}
         run: |
-          for tag in centos-9 centos-10 almalinux-9 almalinux-10; do
+          for tag in almalinux-9; do
             podman push "${IMAGE_NAME}:${tag}" "${REGISTRY}/${IMAGE_NAME}:${tag}" \
               --tls-verify=true \
               --creds="${USERNAME}:${PASSWORD}"

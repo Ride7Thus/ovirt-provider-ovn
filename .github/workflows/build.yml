@@ -22,34 +22,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: rockylinux-8
-            el: '8'
-            shortcut: el8-rocky
-            image: quay.io/rockylinux/rockylinux:8
           - name: almalinux-8
             el: '8'
             shortcut: el8-alma
             image: quay.io/almalinuxorg/almalinux:8
-          - name: rockylinux-9
-            el: '9'
-            shortcut: el9-rocky
-            image: quay.io/rockylinux/rockylinux:9
           - name: almalinux-9
             el: '9'
             shortcut: el9-alma
             image: quay.io/almalinuxorg/almalinux:9
-          - name: centos-stream-9
-            el: '9'
-            shortcut: el9s
-            image: quay.io/centos/centos:stream9
           - name: almalinux-10
             el: '10'
             shortcut: el10-alma
             image: quay.io/almalinuxorg/almalinux:10
-          - name: centos-stream-10
-            el: '10'
-            shortcut: el10s
-            image: quay.io/centos/centos:stream10
 
     name: Build on ${{ matrix.name }}
     container:
@@ -126,8 +110,8 @@ jobs:
           name: rpm-${{ matrix.shortcut }}
           path: exported-artifacts
 
-  # A tag gets a GitHub release with the RPMs built above: those of the
-  # AlmaLinux builds of el8, el9 and el10, the python3.12 dependency RPMs of
+  # A tag gets a GitHub release with the RPMs built above, on AlmaLinux
+  # el8, el9 and el10, the python3.12 dependency RPMs of
   # el8 and el9, the source tarball and SHA256SUMS. Its description names
   # them and the container image the image workflow pushes for the tag, with
   # the digest of the image if it is in the registry within 20 minutes. A

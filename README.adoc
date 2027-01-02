@@ -45,7 +45,8 @@ The Open vSwitch and OVN packages the RPMs require (`ovirt-openvswitch*`,
      ./python3.12-*.el9.noarch.rpm
 
 The provider is also published as a container image for linux/amd64, built
-from the `Dockerfile` in the repository root:
+from the `Dockerfile` in the repository root on AlmaLinux 9, where the
+provider runs on Python 3.12 with the same dependencies as the el9 RPMs:
 
 * `ghcr.io/ride7thus/ovirt-provider-ovn:<tag>` for each release, and `:latest`
   for the newest one;

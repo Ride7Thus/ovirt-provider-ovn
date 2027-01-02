@@ -6,7 +6,7 @@ EXEC_PATH=$(dirname "$(realpath "$0")")
 PROJECT_ROOT=$(git rev-parse --show-toplevel)
 EXPORTED_ARTIFACTS_DIR="${EXPORT_DIR:=exported-artifacts}"
 
-IMAGE_TAG="${IMAGE_TAG:=centos-9}"
+IMAGE_TAG="${IMAGE_TAG:=almalinux-9}"
 OVN_CONTROLLER_IMG="${CONTROLLER_IMG:=ovirt/ovn-controller}"
 OVIRT_PROVIDER_OVN_IMG="${PROVIDER_IMG:=ovirt/ovirt-provider-ovn}"
 

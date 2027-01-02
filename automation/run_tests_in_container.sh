@@ -4,12 +4,12 @@
 # CI uses, with the working tree mounted.
 #
 #   automation/run_tests_in_container.sh
-#   IMAGE_TAG=almalinux-10 automation/run_tests_in_container.sh lint
+#   automation/run_tests_in_container.sh lint
 #   CONTAINER_CMD=docker CONTAINER_ARGS="--platform linux/amd64" \
 #       automation/run_tests_in_container.sh
 
 CONTAINER_CMD=${CONTAINER_CMD:=podman}
-IMAGE_TAG=${IMAGE_TAG:=centos-9}
+IMAGE_TAG=${IMAGE_TAG:=almalinux-9}
 TESTS_IMG=${TESTS_IMG:=quay.io/ovirt/ovirt-provider-ovn-tests}
 TARGETS=${*:-check unittest}
 
