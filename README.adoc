@@ -227,6 +227,16 @@ ovn-gateway-reschedule-interval:: With a scheduler,
   reconciliation; `0` runs it only at startup. +
   _default:_ `60`
 
+ovn-service-proxy-port:: The TCP port of the service proxy of the networks
+  with `ovn_service_proxy_enabled`: an address in the network where
+  ovirt-ovn-metadata-agent forwards this port to a service outside of the
+  network, such as oVirt Kubernetes Service (`docs/specs/service_proxy.md`).
+  One port for all networks; the provider applies a change to existing
+  networks at startup. Running cluster nodes keep the port they were created
+  with, so changing it cuts existing clusters off their service: change it
+  only while no cluster uses it. +
+  _default:_ `9443`
+
 ovn-gateway-nat-addresses:: Gives the switch port of every router gateway
 `options:nat-addresses=router`, as Neutron does. ovn-controller then sends
 gratuitous ARPs for the SNAT and floating IP addresses from the active

@@ -25,6 +25,7 @@ from ovirt_provider_config_common import dhcp_mtu
 from ovirt_provider_config_common import tenant_id
 from ovirt_provider_config_common import max_allowed_mtu
 import neutron.metadata as metadata
+import neutron.service_proxy as service_proxy
 from neutron.mappers.base import Mapper
 from neutron.mappers.base import RestDataError
 
@@ -43,6 +44,9 @@ class NetworkMapper(Mapper):
     REST_PROVIDER_SEGMENTATION_ID = 'provider:segmentation_id'
     REST_PORT_SECURITY_ENABLED = 'port_security_enabled'
     REST_OVN_METADATA_ENABLED = 'ovn_metadata_enabled'
+    REST_OVN_SERVICE_PROXY_ENABLED = 'ovn_service_proxy_enabled'
+    REST_OVN_SERVICE_PROXY_IP = 'ovn_service_proxy_ip'
+    REST_OVN_SERVICE_PROXY_PORT = 'ovn_service_proxy_port'
     REST_SEGMENTS = 'segments'
     REST_ROUTER_EXTERNAL = 'router:external'
     REST_ADMIN_STATE_UP = 'admin_state_up'
@@ -123,6 +127,9 @@ class NetworkMapper(Mapper):
         ovn_metadata = rest_network_data.get(
             NetworkMapper.REST_OVN_METADATA_ENABLED
         )
+        ovn_service_proxy = rest_network_data.get(
+            NetworkMapper.REST_OVN_SERVICE_PROXY_ENABLED
+        )
         description = Mapper.description_from_rest(rest_network_data)
         external = rest_network_data.get(NetworkMapper.REST_ROUTER_EXTERNAL)
         if network_id:
@@ -135,6 +142,7 @@ class NetworkMapper(Mapper):
                 mtu=mtu,
                 port_security_enabled=port_security,
                 ovn_metadata_enabled=ovn_metadata,
+                ovn_service_proxy_enabled=ovn_service_proxy,
                 description=description,
                 external=external,
             )
@@ -146,6 +154,7 @@ class NetworkMapper(Mapper):
             mtu=mtu,
             port_security_enabled=port_security,
             ovn_metadata_enabled=ovn_metadata,
+            ovn_service_proxy_enabled=ovn_service_proxy,
             description=description,
             external=external,
         )
@@ -186,8 +195,32 @@ class NetworkMapper(Mapper):
         result[NetworkMapper.REST_MTU] = int(
             ls.external_ids.get(NetworkMapper.OVN_MTU, dhcp_mtu())
         )
+        result.update(NetworkMapper._row2rest_service_proxy(ls))
         result.update(NetworkMapper._row2rest_localnet(localnet_lsp))
         return result
+
+    @staticmethod
+    def _row2rest_service_proxy(ls):
+        """
+        The flag, and the address and TCP port of the service proxy port,
+        both None while the network has no such port.
+        """
+        port = service_proxy.find_service_proxy_port(ls)
+        return {
+            NetworkMapper.REST_OVN_SERVICE_PROXY_ENABLED: Mapper._str2bool(
+                str(
+                    ls.external_ids.get(
+                        service_proxy.OVN_SERVICE_PROXY_ENABLED, False
+                    )
+                )
+            ),
+            NetworkMapper.REST_OVN_SERVICE_PROXY_IP: (
+                service_proxy.service_proxy_ip(port)
+            ),
+            NetworkMapper.REST_OVN_SERVICE_PROXY_PORT: (
+                service_proxy.service_proxy_tcp_port(port)
+            ),
+        }
 
     @staticmethod
     def _row2rest_localnet(localnet_lsp):
@@ -245,6 +278,10 @@ class NetworkMapper(Mapper):
         Mapper._boolean_or_exception(
             NetworkMapper.REST_OVN_METADATA_ENABLED,
             rest_data.get(NetworkMapper.REST_OVN_METADATA_ENABLED, False),
+        )
+        Mapper._boolean_or_exception(
+            NetworkMapper.REST_OVN_SERVICE_PROXY_ENABLED,
+            rest_data.get(NetworkMapper.REST_OVN_SERVICE_PROXY_ENABLED, False),
         )
         NetworkMapper._validate_rest_input_provider_network(rest_data)
         NetworkMapper._validate_rest_input_max_mtu(

@@ -112,6 +112,7 @@ class SubnetsApi(NeutronApiBase):
         subnet = self.ovn_north.add_dhcp_options(cidr, external_ids)
         self.ovn_north.set_dhcp_options_options_column(subnet.uuid, options)
         self.sync_metadata(network_id)
+        self.sync_service_proxy(network_id)
 
         for port in network.ports:
             if self._is_port_address_value_static(port.type):
@@ -227,7 +228,9 @@ class SubnetsApi(NeutronApiBase):
             ovnconst.ROW_DHCP_OPTIONS,
             {SubnetMapper.OVN_DHCP_SERVER_MAC: dhcp_server_mac()},
         ).execute()
-        self.sync_metadata(subnet.external_ids[SubnetMapper.OVN_NETWORK_ID])
+        network_id = subnet.external_ids[SubnetMapper.OVN_NETWORK_ID]
+        self.sync_metadata(network_id)
+        self.sync_service_proxy(network_id)
 
         return self.get_subnet(subnet_id)
 
@@ -241,6 +244,7 @@ class SubnetsApi(NeutronApiBase):
         network = self.ovn_north.get_ls(ls_id=network_id)
         self.ovn_north.remove_dhcp_options(subnet_id)
         self.sync_metadata(network_id)
+        self.sync_service_proxy(network_id)
         for port in network.ports:
             if self._is_port_address_value_static(port.type):
                 continue

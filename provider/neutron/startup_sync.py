@@ -26,11 +26,14 @@ thread so that the HTTP servers do not wait for the NB connection:
   ovn-bgp-agent can not handle them (docs/specs/bgp_agent.md);
 - load balancer VIP ports created by earlier versions get the 'unknown'
   address, so clients on the VIP's subnet reach the VIP
-  (NeutronApi.sync_load_balancer_vip_ports(), docs/specs/nlb.md).
+  (NeutronApi.sync_load_balancer_vip_ports(), docs/specs/nlb.md);
+- the service proxy ports and ACLs of the networks follow the configuration,
+  e.g. a changed `[NETWORK] ovn-service-proxy-port`
+  (NeutronApi.sync_service_proxies(), docs/specs/service_proxy.md).
 
 The run holds the lock of the modifying API requests, so it does not
-interleave with one. A failure of a step is logged; the other step still
-runs and the provider keeps serving.
+interleave with one. A failure of a step is logged; the other steps still
+run and the provider keeps serving.
 """
 
 from __future__ import absolute_import
@@ -43,6 +46,20 @@ def run(api_factory, lock):
     """The startup work; never raises."""
     _sync_router_gateways(api_factory, lock)
     _sync_load_balancer_vip_ports(api_factory, lock)
+    _sync_service_proxies(api_factory, lock)
+
+
+def _sync_service_proxies(api_factory, lock):
+    try:
+        with lock:
+            changed, _failed = api_factory().sync_service_proxies()
+    except Exception:
+        logging.exception('Startup sync of the service proxies failed')
+        return
+    if changed:
+        logging.info(
+            'Updated the service proxy of the networks %s', ', '.join(changed)
+        )
 
 
 def _sync_load_balancer_vip_ports(api_factory, lock):

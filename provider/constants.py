@@ -23,6 +23,7 @@ TABLE_LS = 'Logical_Switch'
 ROW_LS_NAME = 'name'
 ROW_LS_OTHER_CONFIG = 'other_config'
 ROW_LS_EXTERNAL_IDS = 'external_ids'
+ROW_LS_ACLS = 'acls'
 LS_OPTION_EXCLUDE_IPS = 'exclude_ips'
 LS_EXCLUDED_IP_DELIMITER = '..'
 

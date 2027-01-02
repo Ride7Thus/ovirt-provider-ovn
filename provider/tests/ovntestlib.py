@@ -58,13 +58,20 @@ class OvnRow(object):
 
 class OvnNetworkRow(OvnRow):
     def __init__(
-        self, uuid, name=None, other_config=None, external_ids=None, ports=None
+        self,
+        uuid,
+        name=None,
+        other_config=None,
+        external_ids=None,
+        ports=None,
+        acls=None,
     ):
         self.uuid = uuid
         self.name = name
         self.other_config = other_config or {}
         self.external_ids = external_ids or {}
         self.ports = ports or []
+        self.acls = acls or []
 
 
 def assert_network_equal(rest_data, network):

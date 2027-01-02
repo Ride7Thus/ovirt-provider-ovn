@@ -245,12 +245,14 @@ class TestDescriptionOutput(object):
     IDS = {Mapper.OVN_DESCRIPTION: 'hello'}
 
     def test_network(self):
-        ls = SimpleNamespace(uuid='n1', name='n', external_ids=dict(self.IDS))
+        ls = SimpleNamespace(
+            uuid='n1', name='n', external_ids=dict(self.IDS), ports=[]
+        )
         rest = NetworkMapper.row2rest(Network(ls=ls, localnet_lsp=None))
         assert rest['description'] == 'hello'
 
     def test_network_without_description(self):
-        ls = SimpleNamespace(uuid='n1', name='n', external_ids={})
+        ls = SimpleNamespace(uuid='n1', name='n', external_ids={}, ports=[])
         rest = NetworkMapper.row2rest(Network(ls=ls, localnet_lsp=None))
         assert rest['description'] == ''
 
@@ -358,7 +360,9 @@ class TestNetworkSegments(object):
         [({}, False), ({'ovirt_router_external': 'True'}, True)],
     )
     def test_network_response(self, external_ids, external):
-        ls = SimpleNamespace(uuid='n1', name='n', external_ids=external_ids)
+        ls = SimpleNamespace(
+            uuid='n1', name='n', external_ids=external_ids, ports=[]
+        )
         rest = NetworkMapper.row2rest(Network(ls=ls, localnet_lsp=None))
         assert rest['router:external'] is external
         assert rest['admin_state_up'] is True

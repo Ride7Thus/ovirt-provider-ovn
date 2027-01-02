@@ -124,10 +124,25 @@ def uid():
 NET_ID, SUBNET_ID, PORT_ID, ROUTER_ID = uid(), uid(), uid(), uid()
 
 
-def ls(**external_ids):
+def ls(ports=(), **external_ids):
     ids = {'ovirt_network_name': 'net', 'mtu': '1442'}
     ids.update(external_ids)
-    return SimpleNamespace(uuid=NET_ID, name='ovirt-net', external_ids=ids)
+    return SimpleNamespace(
+        uuid=NET_ID,
+        name='ovirt-net',
+        external_ids=ids,
+        ports=list(ports),
+        acls=[],
+    )
+
+
+def service_proxy_port():
+    return SimpleNamespace(
+        name='ovnsvc-' + NET_ID,
+        type='localport',
+        addresses=['02:00:00:00:00:02 10.0.0.3'],
+        external_ids={'ovirt_service_proxy_port': '9443'},
+    )
 
 
 def localnet(tag=None):
@@ -192,8 +207,16 @@ class TestNetworkResponses(object):
             Network(ls(), None),
             Network(ls(ovirt_description='d'), localnet()),
             Network(ls(ovn_metadata_enabled='True'), localnet(tag=42)),
+            Network(
+                ls(
+                    ports=[service_proxy_port()],
+                    ovn_service_proxy_enabled='True',
+                ),
+                None,
+            ),
+            Network(ls(ovn_service_proxy_enabled='True'), None),
         ],
-        ids=['internal', 'flat', 'vlan'],
+        ids=['internal', 'flat', 'vlan', 'service-proxy', 'proxy-no-subnet'],
     )
     def test_network(self, network):
         validate(NETWORK_SPEC, 'Network', NetworkMapper.row2rest(network))
@@ -587,6 +610,11 @@ FULL_REQUESTS = [
         'NetworkUpdate',
         NetworkMapper.validate_update_rest_input,
         {'name': 'n', 'description': '', 'mtu': 1300},
+    ),
+    (
+        'NetworkUpdate',
+        NetworkMapper.validate_update_rest_input,
+        {'ovn_service_proxy_enabled': True},
     ),
     (
         'SubnetCreate',

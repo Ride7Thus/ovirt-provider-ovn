@@ -1130,7 +1130,7 @@ components:
 
     Network:
       type: object
-      required: [id, name, tenant_id, status, admin_state_up, router:external, port_security_enabled, ovn_metadata_enabled, mtu, description]
+      required: [id, name, tenant_id, status, admin_state_up, router:external, port_security_enabled, ovn_metadata_enabled, ovn_service_proxy_enabled, ovn_service_proxy_ip, ovn_service_proxy_port, mtu, description]
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
@@ -1160,6 +1160,27 @@ components:
             Whether the VMs of the network get the metadata service of
             ovirt-ovn-metadata-agent at 169.254.169.254. false for networks
             created before the attribute existed. See docs/specs/metadata.md.
+        ovn_service_proxy_enabled:
+          type: boolean
+          description: |
+            Whether the network has a service proxy: an address in its IPv4
+            subnet where ovirt-ovn-metadata-agent forwards one TCP port to a
+            service outside of the network, reachable whatever the security
+            groups of the VMs allow. false unless a client set it. See
+            docs/specs/service_proxy.md.
+        ovn_service_proxy_ip:
+          type: [string, 'null']
+          format: ipv4
+          description: |
+            The address of the service proxy. null while the flag is off or
+            the network has no IPv4 subnet.
+        ovn_service_proxy_port:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 65535
+          description: |
+            The TCP port of the service proxy, the provider's
+            `ovn-service-proxy-port`. null whenever ovn_service_proxy_ip is.
         mtu:
           type: integer
           description: The MTU of the network, or the configured DHCP MTU when none is set.
@@ -1218,6 +1239,13 @@ components:
             a physical network (400). When left out: unchanged on update, the
             provider's `ovn-metadata-enabled-default` on create (false for a
             network with a physical network).
+        ovn_service_proxy_enabled:
+          type: boolean
+          description: |
+            Turns the service proxy on or off. Not allowed together with a
+            physical network (400). When left out: unchanged on update, off
+            on create. ovn_service_proxy_ip and ovn_service_proxy_port are
+            read-only.
         provider:network_type:
           type: string
           enum: [flat, vlan]
