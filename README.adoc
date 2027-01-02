@@ -505,3 +505,7 @@ Virtual interface driver for oVirt external network provider for OVN
 --------------------------------------------------------------------
 The driver handles the connection of virtual NICs provisioned on oVirt hosts to OVN.
 
+ovn-controller on the hosts can be upgraded to a newer OVN release while the
+VMs keep running: `docs/ovn-controller-upgrade.md`. Upgrade the hosts before
+OVN central.
+
