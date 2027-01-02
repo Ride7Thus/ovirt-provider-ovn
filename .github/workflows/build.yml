@@ -128,14 +128,17 @@ jobs:
 
   # A tag gets a GitHub release with the RPMs built above: those of the
   # AlmaLinux builds of el8, el9 and el10, the python3.12 dependency RPMs of
-  # el8 and el9, the source tarball and SHA256SUMS. A second run of the
-  # same tag replaces the files of the existing release.
+  # el8 and el9, the source tarball and SHA256SUMS. Its description names
+  # them and the container image the image workflow pushes for the tag, with
+  # the digest of the image if it is in the registry within 20 minutes. A
+  # second run of the same tag replaces the files of the existing release.
   release:
     needs: build
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      packages: read
     steps:
       - name: Checkout sources
         uses: actions/checkout@v7
@@ -160,11 +163,18 @@ jobs:
             gh release upload "$TAG" release/* --clobber
           else
             IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ovirt-provider-ovn:$TAG"
+            echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+            DIGEST=
+            for _ in $(seq 40); do
+              DIGEST=$(docker buildx imagetools inspect "$IMAGE" 2> /dev/null \
+                | awk '/^Digest:/ { print $2; exit }') || true
+              [ -n "$DIGEST" ] && break
+              sleep 30
+            done
+            automation/release_notes.sh "$GITHUB_REPOSITORY_OWNER" \
+              "${GITHUB_REPOSITORY#*/}" "$TAG" "$DIGEST" > release-notes.md
             gh release create "$TAG" release/* --verify-tag \
-              --title "$TAG" --generate-notes \
-              --notes "RPMs built by CI for el8, el9 and el10. On el8 and el9
-          install the python3.12-* RPMs of the same el version as well.
-          Container image: \`$IMAGE\`."
+              --title "$TAG" --generate-notes --notes-file release-notes.md
           fi
 
   # Publishing to the oVirt COPR needs the oVirt organization secrets, so it
