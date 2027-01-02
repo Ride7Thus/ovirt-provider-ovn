@@ -9,6 +9,9 @@ on:
 
 jobs:
   container:
+    if: >-
+      github.repository_owner == 'oVirt' ||
+      github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     strategy:
       matrix:
