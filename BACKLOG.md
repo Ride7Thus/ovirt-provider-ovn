@@ -130,8 +130,13 @@ Not planned yet:
 `docs/specs/dns.md` is implemented behind `[NETWORK] ovn-dns-enabled`.
 Open:
 
-- The rate of `ovn-dns-meter-rate` (1000 queries per second per host and
-  network) is a guess; a load test on a host sets it.
+- The meter of `ovn-dns-meter-rate` limits nothing on the hosts tested: Open
+  vSwitch 2.15.8 and 2.17.9 with the kernel datapath answered 500 of 500
+  queries in a second with a fair meter of 10 or 50, and the meter counted
+  no packet (`docs/specs/dns.md`). To find out: whether a newer Open vSwitch
+  or the userspace datapath applies a meter to `controller(...,pause)`; if
+  none does, say so in the README or drop the option. The rate of 1000 is
+  still a guess.
 - Guests with glibc, systemd-resolved, musl and Windows, on every OVN
   version hosts may have, are not tried; `ovn-owned` (OVN 24.03) is written
   when the NB schema has it, which was checked only with unit tests.

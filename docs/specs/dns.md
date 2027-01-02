@@ -56,6 +56,30 @@ was not tried. OVN ignores the additional records since commit `b7fe2c8b1b`
 central. 22.12.0-34 has the same error; ovn-controller 21.12 of el8 hosts was
 not tested.
 
+**Minimum: EL9 hosts with ovn-controller 24.03.** The newest OVN for EL8 in
+the CentOS NFV SIG repositories is 22.12, so an EL8 host can not get the fix.
+On EL9, `ovn24.03-host` replaces the `ovn22.09-host` that oVirt installs
+(`docs/ovn-controller-upgrade.md`). Checked on 2027-01-02 on the two hosts of
+the oVirt stand, OVN central 22.09.2, with netns ports and the NB rows this
+provider writes (DNS row, DHCP `domain_name`, a fair meter in the `Copp` of
+the switch):
+
+| | EL8, 22.12.1 (`ovn22.12` 22.12.0-34) | EL9, 24.03.6 (`ovn24.03` 24.03.5-14) |
+|---|---|---|
+| A by any case, PTR, without EDNS | answered | answered |
+| A with EDNS | the query's OPT record is copied in front of the answer | correct |
+| AAAA of an IPv4-only name, an unknown name | real server | real server |
+| DHCP `domain_name` | given | given |
+| fair meter of 10 or 50 queries per second | 500 of 500 queries in a second answered, meter counters 0 | same |
+
+**The meter does not limit on these hosts.** The `dns_lookup` flow carries
+`controller_meter`, the OpenFlow flow has `controller(...,pause,meter_id=1)`,
+and `ovs-ofctl meter-features` shows meter support on both hosts: Open vSwitch
+2.15.8 with kernel 4.18 on EL8, and 2.17.9 with kernel 5.14 on EL9. Yet no
+query was dropped and the meter stayed at zero packets. Whether a newer Open
+vSwitch applies a meter to a `controller` action with `pause` was not
+checked.
+
 ## Proposal
 
 The API is the one of Neutron (extension `dns-integration`), so clients and
@@ -111,7 +135,8 @@ All decided on 2027-01-02, except where marked as open.
    (`Chassis.other_config` of the stand hosts has only feature flags), and
    guessing it from the flags fails when the fix is backported. The UI tells
    next to the switch that the hosts of the network need an ovn-controller
-   with the fix.
+   with the fix. The documented minimum is EL9 hosts with ovn-controller
+   24.03; EL8 hosts can not get it.
 2. Several ports of a network with the same name. The engine keeps VM names
    unique, but a VM with two NICs in one network gives both ports its name,
    and API clients may set any `dns_name`. Neutron does not refuse it for

@@ -252,9 +252,13 @@ it, shows and takes `dns_domain` of networks and `dns_name` of ports, and the
 native DNS of OVN answers the names of the ports of a network with a
 `dns_domain` (A, AAAA and PTR records; other names go on to the DNS servers
 of the subnet). The subnet of such a network gives the domain by DHCP.
-Turn it on only when ovn-controller on every host answers DNS correctly:
-a host with an older OVN may answer a name with an address of the wrong
-type. While it is off the attributes are not shown and are ignored in
+Full support needs EL9 or later hosts with ovn-controller 24.03 or later
+(`ovn24.03-host`, see `docs/ovn-controller-upgrade.md`). Turn the option on
+only when every host of the networks with DNS has it. EL8 hosts can not:
+the newest OVN for EL8 is 22.12. Its ovn-controller corrupts the answer to a
+query with EDNS, and so does 22.09 of oVirt 4.5. On such hosts only guests
+that resolve without EDNS get names; guests with systemd-resolved, or `dig`,
+do not. While it is off the attributes are not shown and are ignored in
 requests. Turning it off removes the records, DHCP domains and meters at the
 next start and keeps the names; turning it on again restores them. See
 `docs/specs/dns.md`. +
@@ -263,7 +267,9 @@ _default:_ `false`
 ovn-dns-meter-rate:: With `ovn-dns-enabled`, the DNS queries per second each
 host takes from the VMs of one network (a `Copp` row with a fair meter
 `ovirt-dns`); the rest is dropped. `0` sets no limit. A change applies at
-the next start. +
+the next start. On hosts with Open vSwitch 2.15 and 2.17 and the kernel
+datapath, the meter is set but did not limit the queries in a test
+(`BACKLOG.md`). +
 _default:_ `1000`
 
 ### Section [METADATA]
