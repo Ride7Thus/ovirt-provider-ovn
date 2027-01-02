@@ -24,6 +24,7 @@ API built on MagicMock idl, ovn_north and tx_manager.
 from __future__ import absolute_import
 
 from contextlib import ExitStack
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest import mock
 
@@ -32,6 +33,7 @@ import pytest
 import constants as ovnconst
 import neutron.dns as dns
 from handlers.base_handler import BadRequestError
+from handlers.base_handler import ConflictError
 from neutron.api.extensions import ExtensionsApi
 from neutron.mappers.base import RestDataError
 from neutron.mappers.networks import Network
@@ -40,6 +42,7 @@ from neutron.mappers.ports import NetworkPort
 from neutron.mappers.ports import PortMapper
 from neutron.mappers.subnets import SubnetMapper
 from neutron.neutron_api import NeutronApi
+from ovndb.lb_render import OVN_LB_ID
 
 NETWORK_ID = '55555555-5555-5555-5555-555555555555'
 SUBNET_ID = '66666666-6666-6666-6666-666666666666'
@@ -578,3 +581,82 @@ class TestRest(object):
             'it puts the removed key back'
         )
         assert len(added) == 2
+
+
+def vip_port(dns_name=None):
+    """A VIP port the provider created for a load balancer."""
+    port = vm_port('ovirtlb-vip-1', '10.0.0.7', dns_name)
+    port.external_ids[OVN_LB_ID] = 'lb-1'
+    port.addresses = ['56:6f:00:00:00:07 10.0.0.7', 'unknown']
+    return port
+
+
+def update_port(port, rest_data):
+    """
+    NeutronApi.update_port() with the body of a PUT of port, with the steps
+    around the transaction mocked; returns the api and the mocks of
+    _update_port_values and sync_dns.
+    """
+    api = make_api(network([port]))
+    api.ovn_north.get_lsp.return_value = port
+    with mock.patch.object(
+        api, '_get_validated_port_network_id', return_value=NETWORK_ID
+    ), mock.patch.object(
+        api, '_allocation_lock', return_value=nullcontext()
+    ), mock.patch.object(
+        api, '_update_port_values'
+    ) as values, mock.patch.object(
+        api, 'update_port_security'
+    ), mock.patch.object(
+        api, '_update_port_security_groups'
+    ), mock.patch.object(
+        api, '_wait_for_dynamic_address'
+    ), mock.patch.object(
+        api, 'get_port'
+    ), mock.patch.object(
+        api, 'sync_dns'
+    ) as sync:
+        api.update_port(rest_data, port.name)
+    return api, values, sync
+
+
+class TestClientContracts(object):
+    """
+    Behavior that clients rely on: the engine updates ports without
+    dns_name, ovirt-k8s-service names the VIP ports of its load balancers.
+    """
+
+    def test_a_request_without_dns_name_has_none(self, dns_on):
+        assert PortMapper.dns_name_from_rest({'name': 'nic1'}) is None
+
+    def test_port_update_without_dns_name_keeps_the_name(self, dns_on):
+        api, values, sync = update_port(
+            vm_port('p1', '10.0.0.5', 'vm1'), {'name': 'nic2'}
+        )
+        assert values.call_args.kwargs['dns_name'] is None
+        api.idl.db_remove.assert_not_called()
+        sync.assert_not_called()
+
+    def test_vip_port_takes_a_dns_name(self, dns_on):
+        api, values, sync = update_port(vip_port(), {'dns_name': 'web'})
+        assert values.call_args.kwargs['dns_name'] == 'web'
+        sync.assert_called_once_with(NETWORK_ID)
+
+    def test_vip_port_addresses_stay_refused(self, dns_on):
+        with pytest.raises(ConflictError, match='used by a load balancer'):
+            update_port(
+                vip_port(), {'fixed_ips': [{'ip_address': '10.0.0.8'}]}
+            )
+
+    def test_named_vip_port_gets_records(self, dns_on):
+        api = make_api(network([vip_port('web')]))
+        api.sync_dns(NETWORK_ID)
+        api.idl.db_create.assert_any_call(
+            'DNS',
+            external_ids=dns.owner_ids(NETWORK_ID),
+            records={
+                'web': '10.0.0.7',
+                'web.example.org': '10.0.0.7',
+                '7.0.0.10.in-addr.arpa': 'web.example.org',
+            },
+        )
