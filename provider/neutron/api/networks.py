@@ -26,6 +26,11 @@ The OVN metadata service of a network (docs/specs/metadata.md):
   being external, so the flag is checked against the localnet of the request.
 - The metadata port is deleted with the logical switch and does not block the
   deletion of the network.
+
+The service proxy of a network (docs/specs/service_proxy.md) follows the same
+rules, without a default option: its flag is stored only when a request sets
+it, so networks of clients that do not know it stay as they were. Its port
+and ACL go with the logical switch too.
 """
 
 from __future__ import absolute_import
@@ -41,8 +46,11 @@ from neutron.mappers.subnets import SubnetMapper
 from ovirt_provider_config_common import default_ovn_metadata_enabled
 from ovirt_provider_config_common import default_port_security_enabled
 import neutron.metadata as metadata
+import neutron.service_proxy as service_proxy
 from neutron.api.metadata import is_metadata_enabled
 from neutron.api.metadata import validate_metadata_flag
+from neutron.api.service_proxy import is_service_proxy_enabled
+from neutron.api.service_proxy import validate_service_proxy_flag
 from neutron.api.base import NeutronApiBase
 
 
@@ -77,10 +85,14 @@ class NetworksApi(NeutronApiBase):
         mtu=None,
         port_security_enabled=None,
         ovn_metadata_enabled=None,
+        ovn_service_proxy_enabled=None,
         description=None,
         external=None,
     ):
         validate_metadata_flag(ovn_metadata_enabled, bool(localnet), name)
+        validate_service_proxy_flag(
+            ovn_service_proxy_enabled, bool(localnet), name
+        )
         if ovn_metadata_enabled is None:
             ovn_metadata_enabled = (
                 default_ovn_metadata_enabled() and not localnet
@@ -106,6 +118,7 @@ class NetworksApi(NeutronApiBase):
                     ovn_metadata_enabled,
                     description=description,
                     external=external,
+                    ovn_service_proxy=ovn_service_proxy_enabled,
                 )
         return self._get_network(self.ovn_north.get_ls(ls_id=network_id))
 
@@ -118,11 +131,16 @@ class NetworksApi(NeutronApiBase):
         ovn_metadata=False,
         description=None,
         external=None,
+        ovn_service_proxy=None,
     ):
         external_ids_dict = {
             NetworkMapper.OVN_NETWORK_NAME: name,
             metadata.OVN_METADATA_ENABLED: str(bool(ovn_metadata)),
         }
+        if ovn_service_proxy is not None:
+            external_ids_dict[service_proxy.OVN_SERVICE_PROXY_ENABLED] = str(
+                bool(ovn_service_proxy)
+            )
         if description:
             external_ids_dict[NetworkMapper.OVN_DESCRIPTION] = description
         if external is not None:
@@ -189,16 +207,25 @@ class NetworksApi(NeutronApiBase):
         mtu=None,
         port_security_enabled=None,
         ovn_metadata_enabled=None,
+        ovn_service_proxy_enabled=None,
         description=None,
         external=None,
     ):
+        ls = self.ovn_north.get_ls(ls_id=network_id)
         validate_metadata_flag(
             (
                 ovn_metadata_enabled
                 if ovn_metadata_enabled is not None
-                else is_metadata_enabled(
-                    self.ovn_north.get_ls(ls_id=network_id)
-                )
+                else is_metadata_enabled(ls)
+            ),
+            bool(localnet),
+            network_id,
+        )
+        validate_service_proxy_flag(
+            (
+                ovn_service_proxy_enabled
+                if ovn_service_proxy_enabled is not None
+                else is_service_proxy_enabled(ls)
             ),
             bool(localnet),
             network_id,
@@ -213,9 +240,11 @@ class NetworksApi(NeutronApiBase):
                 ovn_metadata=ovn_metadata_enabled,
                 description=description,
                 external=external,
+                ovn_service_proxy=ovn_service_proxy_enabled,
             )
             self._update_localnet_on_network(network_id, localnet, vlan, tx)
         self.sync_metadata(network_id)
+        self.sync_service_proxy(network_id)
         return self.get_network(network_id)
 
     def _update_network_data(
@@ -228,6 +257,7 @@ class NetworksApi(NeutronApiBase):
         ovn_metadata=None,
         description=None,
         external=None,
+        ovn_service_proxy=None,
     ):
         current_external_ids = self.ovn_north.get_ls(
             ls_id=network_id
@@ -246,6 +276,10 @@ class NetworksApi(NeutronApiBase):
         if ovn_metadata is not None:
             relevant_external_ids[metadata.OVN_METADATA_ENABLED] = str(
                 ovn_metadata
+            )
+        if ovn_service_proxy is not None:
+            relevant_external_ids[service_proxy.OVN_SERVICE_PROXY_ENABLED] = (
+                str(ovn_service_proxy)
             )
         if description is not None:
             relevant_external_ids[NetworkMapper.OVN_DESCRIPTION] = description
@@ -363,7 +397,11 @@ class NetworksApi(NeutronApiBase):
             raise RestDataError('Network %s does not exist' % network_id)
         validate.network_has_no_ports(
             network_id,
-            [p for p in network.ports if not metadata.is_metadata_port(p)],
+            [
+                p
+                for p in network.ports
+                if not service_proxy.is_provider_localport(p)
+            ],
             self._get_localnet_lsp(network),
         )
         self._validate_network_not_used_by_load_balancers(network_id)

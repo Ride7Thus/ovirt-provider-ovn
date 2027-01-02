@@ -100,6 +100,7 @@ def network(ports=(), enabled=True, exclude_ips=None, mtu=None):
         uuid=NETWORK_ID,
         name='ovirt-net-' + NETWORK_ID,
         ports=list(ports),
+        acls=[],
         external_ids=external_ids,
         other_config=other_config,
     )

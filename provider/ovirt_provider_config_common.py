@@ -103,6 +103,8 @@ from ovirt_provider_config import KEY_SSL_CERT_FILE
 from ovirt_provider_config import KEY_SSL_CIPHERS_STRING
 from ovirt_provider_config import KEY_SSL_KEY_FILE
 from ovirt_provider_config import KEY_URL_FILTER_EXCEPTION
+from ovirt_provider_config import KEY_NETWORK_SERVICE_PROXY_PORT
+from ovirt_provider_config import DEFAULT_NETWORK_SERVICE_PROXY_PORT
 from ovirt_provider_config import KEY_VALIDATION_MAX_ALLOWED_MTU
 from ovirt_provider_config import CONFIG_SECTION_SECURITY_GROUPS
 from ovirt_provider_config import DEFAULT_AUTH_TOKEN_VALIDATION_CACHE
@@ -487,6 +489,25 @@ def gateway_reschedule_interval():
             f'[{CONFIG_SECTION_NETWORK}] '
             f'{KEY_NETWORK_GATEWAY_RESCHEDULE_INTERVAL} must not be '
             f'negative, not {value}'
+        )
+    return value
+
+
+def service_proxy_port():
+    """
+    The TCP port of the service proxy of the networks
+    (docs/specs/service_proxy.md); raises ValueError for a value that is no
+    TCP port.
+    """
+    value = ovirt_provider_config.getint(
+        CONFIG_SECTION_NETWORK,
+        KEY_NETWORK_SERVICE_PROXY_PORT,
+        DEFAULT_NETWORK_SERVICE_PROXY_PORT,
+    )
+    if not 1 <= value <= 65535:
+        raise ValueError(
+            f'[{CONFIG_SECTION_NETWORK}] {KEY_NETWORK_SERVICE_PROXY_PORT} '
+            f'must be a TCP port, 1 to 65535, not {value}'
         )
     return value
 

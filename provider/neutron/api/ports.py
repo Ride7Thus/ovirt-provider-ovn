@@ -30,7 +30,7 @@ from ovsdbapp.backend.ovs_idl.idlutils import RowNotFound
 
 import constants as ovnconst
 import neutron.ip as ip_utils
-import neutron.metadata as metadata
+import neutron.service_proxy as service_proxy
 import neutron.validation as validate
 from handlers.base_handler import BadRequestError
 from handlers.base_handler import ConflictError
@@ -645,7 +645,7 @@ class PortsApi(NeutronApiBase):
 
     def delete_port(self, port_id):
         lsp = self.ovn_north.get_lsp(lsp_id=port_id)
-        if metadata.is_metadata_port(lsp):
+        if service_proxy.is_provider_localport(lsp):
             raise ElementNotFoundError(f'Port {port_id} does not exist')
         validate.port_is_not_connected_to_router(lsp)
         self._validate_port_not_used_by_load_balancers(lsp)
