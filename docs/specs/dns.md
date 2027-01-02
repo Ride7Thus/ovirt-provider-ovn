@@ -124,6 +124,46 @@ The first two are proposed. The third can be added if classic oVirt needs it.
 
 A port update of the engine must not reset a `dns_name` that a client set.
 
+### Names of load balancers
+
+A load balancer has no DNS name of its own. The Octavia API has no such
+attribute, and Neutron names a VIP through its port. The provider does the
+same: the name of a load balancer is the `dns_name` of its VIP port, and the
+records are built like those of any other port (short name, full name, PTR
+to the VIP address). This is a workaround, because a client needs a second
+request. Two ways work:
+
+1. Create the load balancer, then name its VIP port:
+
+   ```
+   POST /v2.0/lbaas/loadbalancers   {"loadbalancer": {"vip_subnet_id": ...}}
+   PUT  /v2.0/ports/{vip_port_id}    {"port": {"dns_name": "web"}}
+   ```
+
+   The provider creates the VIP port (`device_owner: Octavia`). A PUT of that
+   port accepts `dns_name`, and `name` and the other attributes that do not
+   move the VIP. A change of its `fixed_ips` or MAC is refused with 409
+   ("The addresses of port … are used by a load balancer and can not be
+   changed"). Deleting the load balancer deletes the port, and with it the
+   records of the name.
+2. Create a port with the name, then the load balancer on it:
+
+   ```
+   POST /v2.0/ports                 {"port": {"network_id": ..., "dns_name": "web"}}
+   POST /v2.0/lbaas/loadbalancers   {"loadbalancer": {"vip_port_id": ...}}
+   ```
+
+   The port must have one fixed IP. It stays the client's: deleting the load
+   balancer gives it back with its name, so the name keeps answering until
+   the port is deleted or renamed.
+
+The name is answered only to the VMs of the network of the VIP, like every
+name here (the DNS row belongs to that logical switch). A floating IP on the
+VIP gets no name. ovirt-k8s-service names the VIPs of its load balancers the
+first way; the UI does it in its create wizard and in Edit of a load
+balancer. `TestClientContracts` in `provider/tests/test_dns.py` pins the
+PUT of a VIP port with a name.
+
 ## Questions
 
 All decided on 2027-01-02, except where marked as open.

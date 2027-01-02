@@ -32,6 +32,11 @@ is answered by the router of the subnet, to whose MAC the switch can
 deliver the packet after the load balancer translated its destination.
 With the VIP's MAC the switch would deliver it to the unbound VIP port
 (docs/specs/nlb.md, "The VIP port").
+
+A load balancer has no DNS name of its own: its VIP is named by the
+dns_name of the VIP port (docs/specs/dns.md, "Names of load balancers"),
+so deleting a load balancer with its named VIP port removes the records
+of that name (sync_dns after the commit).
 """
 from __future__ import absolute_import
 
@@ -39,6 +44,7 @@ from netaddr import IPAddress
 from netaddr import IPNetwork
 
 import constants as ovnconst
+import neutron.dns as dns
 import neutron.ip as ip_utils
 import neutron.mappers.load_balancers as lbm
 import neutron.service_proxy as service_proxy
@@ -699,16 +705,24 @@ class LoadBalancersApi(NeutronApiBase):
                 f'Load balancer {lb_id} still has listeners or pools, '
                 'delete them first or use cascade=true'
             )
+        owned = model.get('vip_port_owned', True)
+        named_network_id = (
+            model['vip_network_id']
+            if owned and dns.LSP_NAME in lsp.external_ids
+            else None
+        )
         with address_allocation_lock:
             plan = self._health_check_port_plan({lb_id: None}, set())
             with self.tx_manager.transaction() as tx:
-                if model.get('vip_port_owned', True):
+                if owned:
                     self._disassociate_port_floatingips(str(lsp.name), tx)
                     self.ovn_north.remove_lsp(str(lsp.name), transaction=tx)
                 else:
                     self._release_vip_port(lsp, tx)
                 self._apply_health_check_ports(plan, tx)
                 tx.add(LbSyncCommand(self.idl, lb_id))
+        if named_network_id:
+            self.sync_dns(named_network_id)
 
     def get_load_balancer_status(self, lb_id):
         model = self._get_lb_model(lb_id)[1]

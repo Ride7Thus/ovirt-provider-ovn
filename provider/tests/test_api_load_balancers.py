@@ -23,6 +23,7 @@ from unittest import mock
 
 import pytest
 
+import neutron.dns as dns
 import neutron.mappers.load_balancers as lbm
 from handlers.base_handler import BadRequestError
 from handlers.base_handler import ConflictError
@@ -320,6 +321,30 @@ class TestLoadBalancers(object):
         sync = tx.add.call_args[0][0]
         assert isinstance(sync, LbSyncCommand)
         assert sync.lb_id == 'lb1'
+
+    @pytest.mark.parametrize(
+        'dns_name,owned,synced',
+        [('web', True, True), (None, True, False), ('web', False, False)],
+    )
+    @mock.patch('neutron.api.load_balancers.ovn_connection')
+    def test_delete_removes_the_dns_records_of_its_vip_port(
+        self, ovn_connection, dns_name, owned, synced
+    ):
+        model = model_ab()
+        model['vip_port_owned'] = owned
+        lsp = vip_lsp(model)
+        if dns_name:
+            lsp.external_ids[dns.LSP_NAME] = dns_name
+        api = make_api()
+        api.ovn_north.list_lsp.return_value = [lsp]
+        api._disassociate_port_floatingips = mock.Mock()
+        api._release_vip_port = mock.Mock()
+        api.sync_dns = mock.Mock()
+        api.delete_load_balancer('lb1', cascade=True)
+        if synced:
+            api.sync_dns.assert_called_once_with(model['vip_network_id'])
+        else:
+            api.sync_dns.assert_not_called()
 
     def test_create_requires_vip(self, api):
         with pytest.raises(RestDataError):
