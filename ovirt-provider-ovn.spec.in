@@ -145,6 +145,19 @@ to OVN.
 
 
 %changelog
+* Sat Jan 02 2027 Ride7Thus <dred924@gmail.com> - 1.6.0-1
+- Add the dns-integration extension with the native DNS of OVN
+  ([NETWORK] ovn-dns-enabled, off by default): dns_domain of networks,
+  dns_name and dns_assignment of ports, A, AAAA and PTR records and the
+  DHCP domain; full support needs hosts with ovn-controller 24.03 or later
+- Name a load balancer through the dns_name of its VIP port and remove
+  its records when the load balancer is deleted
+- Add the extraroute-atomic extension (add_extraroutes and
+  remove_extraroutes of routers)
+- Add a service proxy port to networks (ovn_service_proxy_enabled,
+  [NETWORK] ovn-service-proxy-port) for ovirt-ovn-metadata-agent
+- Document the live upgrade of ovn-controller on hypervisors
+- Pass the unit tests with ovsdbapp 3.x
 * Sun Dec 27 2026 Ride7Thus <dred924@gmail.com> - 1.5.0-1
 - Allow several fixed IPs from the network's subnet on a port; the
   missing addresses are allocated by the provider
