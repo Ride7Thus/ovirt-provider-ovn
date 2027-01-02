@@ -44,8 +44,9 @@ lists the checksums of all files.
 
 ## Container image
 
-The provider alone, without OVN, for linux/amd64. Its configuration goes to
-\`/etc/ovirt-provider-ovn/conf.d/*.conf\`, see the [README]($README).
+The provider alone, without OVN, on AlmaLinux 9, for linux/amd64. Its
+configuration goes to \`/etc/ovirt-provider-ovn/conf.d/*.conf\`, see the
+[README]($README).
 
 \`\`\`
 podman pull $IMAGE:$TAG

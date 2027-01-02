@@ -49,7 +49,7 @@ jobs:
 
       - name: Check that the provider imports
         run: >-
-          docker run --rm --entrypoint python3 "$IMAGE:build" -c
+          docker run --rm --entrypoint python3.12 "$IMAGE:build" -c
           'import ovirt_provider_ovn, neutron.neutron_api, version;
           print(version.VERSION, version.GITHASH)'
 
