@@ -40,7 +40,6 @@ from ovntestlib import SecurityGroupRuleApiInputMaker
 from ovntestlib import OvnPortRow
 from ovntestlib import OvnSecurityGroupRow
 from ovn_north_data import OvnNorthData
-from ovn_north_data import extend_call_by_version
 from ovndb.revision_command import BumpSecurityGroupRevisionCommand
 from ovsdbapp.schema.ovn_northbound.commands import PgAclAddCommand
 from neutron.sg_rule_batcher import SecurityGroupRuleBatcher
@@ -447,17 +446,16 @@ class TestSecurityGroupsApi(OvnNorthData):
         delete_command, bump_command = committed[0]
         assert delete_command is mock_delete_rule.return_value
         assert isinstance(bump_command, BumpSecurityGroupRevisionCommand)
-        expected_del_call = extend_call_by_version(
-            mock.call(
-                ovn_north.idl,
-                str(OvnNorthData.SECURITY_GROUP_ID),
-                'from-lport',
-                1001,
-                'ip4 && tcp',
-            ),
-            False,
+        del_call = mock_delete_rule.mock_calls[0]
+        assert del_call.args[:5] == (
+            ovn_north.idl,
+            str(OvnNorthData.SECURITY_GROUP_ID),
+            'from-lport',
+            1001,
+            'ip4 && tcp',
         )
-        assert mock_delete_rule.mock_calls[0] == expected_del_call
+        assert not any(del_call.args[5:])
+        assert not del_call.kwargs
 
     @mock.patch(
         'ovsdbapp.backend.ovs_idl.command.DbListCommand.execute',
