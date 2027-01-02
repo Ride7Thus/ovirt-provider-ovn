@@ -248,6 +248,25 @@ the same transaction. This makes us also store the security group rule remote
 group id as the name of the group, and again, cause an extra read of that port
 group to extract the correct uuid.
 
+### Deleting a remote group
+
+A rule with a remote group matches on the address sets OVN creates for the
+port group of that group (`$<port group name>_ip4`, `_ip6`). Deleting the
+group deletes these address sets, so such a rule of another group could not
+work any more, and its remote group id could not be read.
+
+As in Neutron, whose rules reference their remote group with `ON DELETE
+CASCADE`, deleting a group deletes the rules of the other groups that have it
+as remote group, in the same transaction, and bumps the revision number of
+these groups (since 1.6.1).
+
+Up to 1.6.0 these rules stayed behind. ovn-controller can not parse their
+match ("expecting address set name") and ignores them, and every read of
+their group answered 404 for the deleted remote group, which broke
+`GET /v2.0/security-groups` for everyone. Since 1.6.1 reads leave such
+dangling rules out, `GET /v2.0/security-group-rules/<id>` of one answers 404,
+and the provider deletes them at startup, logging their ids.
+
 ### Required Mapper changes
 To make this work, the ```SecurityGroupRule``` object is updated, in the
 following way:

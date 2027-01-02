@@ -33,7 +33,11 @@ thread so that the HTTP servers do not wait for the NB connection:
 - the DNS rows, DHCP domains and Copp rows of the networks follow
   `[NETWORK] ovn-dns-enabled` and `ovn-dns-meter-rate`: written when it is
   on, removed when it was turned off (NeutronApi.sync_dns_all(),
-  docs/specs/dns.md).
+  docs/specs/dns.md);
+- security group rules whose remote group was deleted, left behind by
+  versions up to 1.6.0, are deleted; they matched nothing in OVN, and
+  every read of their groups failed
+  (NeutronApi.remove_dangling_security_group_rules()).
 
 The run holds the lock of the modifying API requests, so it does not
 interleave with one. A failure of a step is logged; the other steps still
@@ -52,6 +56,24 @@ def run(api_factory, lock):
     _sync_load_balancer_vip_ports(api_factory, lock)
     _sync_service_proxies(api_factory, lock)
     _sync_dns(api_factory, lock)
+    _remove_dangling_security_group_rules(api_factory, lock)
+
+
+def _remove_dangling_security_group_rules(api_factory, lock):
+    try:
+        with lock:
+            removed = api_factory().remove_dangling_security_group_rules()
+    except Exception:
+        logging.exception(
+            'Startup removal of the dangling security group rules failed'
+        )
+        return
+    if removed:
+        logging.info(
+            'Deleted the security group rules %s, their remote group '
+            'does not exist',
+            ', '.join(removed),
+        )
 
 
 def _sync_service_proxies(api_factory, lock):

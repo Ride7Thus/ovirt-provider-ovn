@@ -184,6 +184,7 @@ class TestStartupThread(object):
         api.sync_load_balancer_vip_ports.return_value = []
         api.sync_service_proxies.return_value = ([], [])
         api.sync_dns_all.return_value = []
+        api.remove_dangling_security_group_rules.return_value = []
         with mock.patch('neutron.startup_sync.logging') as log:
             startup_sync.run(lambda: api, threading.Lock())
         log.info.assert_called_once()
@@ -195,7 +196,7 @@ class TestStartupThread(object):
 
         with mock.patch('neutron.startup_sync.logging') as log:
             startup_sync.run(factory, threading.Lock())
-        assert log.exception.call_count == 4
+        assert log.exception.call_count == 5
 
     def test_load_balancer_step_runs_after_a_gateway_failure(self):
         api = mock.Mock()
@@ -203,6 +204,7 @@ class TestStartupThread(object):
         api.sync_load_balancer_vip_ports.return_value = ['vip-1']
         api.sync_service_proxies.return_value = ([], [])
         api.sync_dns_all.return_value = []
+        api.remove_dangling_security_group_rules.return_value = []
         with mock.patch('neutron.startup_sync.logging') as log:
             startup_sync.run(lambda: api, threading.Lock())
         log.exception.assert_called_once()
@@ -217,9 +219,10 @@ class TestStartupThread(object):
         api.sync_load_balancer_vip_ports.return_value = []
         api.sync_service_proxies.return_value = ([], [])
         api.sync_dns_all.return_value = []
+        api.remove_dangling_security_group_rules.return_value = []
         startup_sync.start(lambda: api, lock).join(5)
-        assert lock.__enter__.call_count == 4
-        assert lock.__exit__.call_count == 4
+        assert lock.__enter__.call_count == 5
+        assert lock.__exit__.call_count == 5
 
     def test_dns_step_logs_the_changed_networks(self):
         api = mock.Mock()
@@ -228,7 +231,21 @@ class TestStartupThread(object):
         api.sync_load_balancer_vip_ports.return_value = []
         api.sync_service_proxies.return_value = ([], [])
         api.sync_dns_all.return_value = ['net-1']
+        api.remove_dangling_security_group_rules.return_value = []
         with mock.patch('neutron.startup_sync.logging') as log:
             startup_sync.run(lambda: api, threading.Lock())
         log.info.assert_called_once()
         assert 'net-1' in log.info.call_args[0]
+
+    def test_dangling_rules_step_logs_the_deleted_rules(self):
+        api = mock.Mock()
+        api.sync_gateway_nat_addresses.return_value = []
+        api.list_legacy_router_ports.return_value = []
+        api.sync_load_balancer_vip_ports.return_value = []
+        api.sync_service_proxies.return_value = ([], [])
+        api.sync_dns_all.return_value = []
+        api.remove_dangling_security_group_rules.return_value = ['rule-1']
+        with mock.patch('neutron.startup_sync.logging') as log:
+            startup_sync.run(lambda: api, threading.Lock())
+        log.info.assert_called_once()
+        assert 'rule-1' in log.info.call_args[0][1]

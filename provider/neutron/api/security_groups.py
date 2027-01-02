@@ -133,24 +133,36 @@ class SecurityGroupsApi(NeutronApiBase):
         )
 
     def _process_acls(self, default_group_id, security_group, acls):
-        return [
+        """The rules of the ACLs, without the dangling ones.
+
+        A dangling rule, whose remote group was deleted, matches nothing
+        and has no remote group id to show; it is left out, as if the
+        deletion of the group had deleted it too (see
+        remove_dangling_security_group_rules()).
+        """
+        rules = (
             self._build_security_group_rule_wrapper(
                 default_group_id, acl, security_group
             )
             for acl in acls
-        ]
+        )
+        return [rule for rule in rules if rule is not None]
 
     def _build_security_group_rule_wrapper(
         self, default_group_id, acl, security_group
     ):
+        """The rule of the ACL, or None if its remote group is gone."""
         remote_group_id = acl.external_ids.get(
             SecurityGroupRuleMapper.OVN_SEC_GROUP_RULE_REMOTE_GROUP_ID
         )
-        remote_group = (
-            self.ovn_north.get_security_group(remote_group_id)
-            if remote_group_id
-            else None
-        )
+        remote_group = None
+        if remote_group_id:
+            try:
+                remote_group = self.ovn_north.get_security_group(
+                    remote_group_id
+                )
+            except ElementNotFoundError:
+                return None
         return SecurityGroupRule(
             acl,
             security_group,
@@ -219,6 +231,11 @@ class SecurityGroupsApi(NeutronApiBase):
         sec_group = self.ovn_north.get_security_group(sec_group_id)
         remote_group = None
         if remote_group_id:
+            if not self.ovn_north.security_group_exists(remote_group_id):
+                raise ElementNotFoundError(
+                    f'Security Group Rule {security_group_rule_id} '
+                    'does not exist'
+                )
             remote_group = self.ovn_north.get_security_group(remote_group_id)
 
         return SecurityGroupRule(
@@ -309,6 +326,22 @@ class SecurityGroupsApi(NeutronApiBase):
                 security_group_rule_id,
             ),
         )
+
+    def remove_dangling_security_group_rules(self):
+        """Delete the rules whose remote group was deleted.
+
+        Versions up to 1.6.0 left them behind when a group was deleted.
+        Returns the ids of the deleted rules.
+        """
+        if (
+            not self.security_group_support
+            or not self.are_security_groups_supported()
+        ):
+            return []
+        return [
+            str(rule.uuid)
+            for rule in self.ovn_north.remove_dangling_security_group_rules()
+        ]
 
     def are_security_groups_supported(self):
         return ovnconst.TABLE_PORT_GROUP in self.idl.tables
