@@ -196,9 +196,16 @@ class TestSecurityGroupsApi(OvnNorthData):
         lambda idl, table, uuid: OvnNorthData.SECURITY_GROUP,
     )
     @mock.patch(
+        'ovsdbapp.backend.ovs_idl.command.DbListCommand.execute',
+        lambda command, check_error: [],
+    )
+    @mock.patch(
         'ovsdbapp.schema.ovn_northbound.commands.PgDelCommand', autospec=False
     )
-    def test_delete_security_group(self, mock_pg_del_command, mock_connection):
+    @mock.patch('ovn_connection.execute_in_transaction')
+    def test_delete_security_group(
+        self, execute_in_transaction, mock_pg_del_command, mock_connection
+    ):
         ovn_north = NeutronApi(sec_group_support=True)
 
         ovn_north.delete_security_group(str(OvnNorthData.SECURITY_GROUP_ID))
@@ -207,6 +214,9 @@ class TestSecurityGroupsApi(OvnNorthData):
             ovn_north.idl, str(OvnNorthData.SECURITY_GROUP_ID), if_exists=False
         )
         assert mock_pg_del_command.mock_calls[0] == expected_del_call
+        execute_in_transaction.assert_called_once_with(
+            ovn_north.idl, [mock_pg_del_command.return_value]
+        )
 
     @mock.patch(
         'ovsdbapp.backend.ovs_idl.command.DbListCommand.execute',

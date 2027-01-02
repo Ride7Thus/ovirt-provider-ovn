@@ -384,15 +384,92 @@ class OvnNorth(object):
         return security_group, egress_rules
 
     def remove_security_group(self, security_group_id):
+        """Delete a group and the rules of other groups that refer to it.
+
+        As in Neutron, where a rule references its remote group with ON
+        DELETE CASCADE. Without this the rules would stay, matching on the
+        address sets of a port group that no longer exists, and every read
+        of their groups would fail. All goes in one transaction; each group
+        that loses rules gets its revision number bumped.
+        """
         security_group = self.get_security_group(security_group_id)
         validate.cannot_delete_default_security_group(
             security_group,
             self._ovn_sec_group_api.get_default_sec_group_name(),
         )
         validate.cannot_delete_sec_group_in_use(security_group)
-        ovn_connection.execute(
-            self._ovn_sec_group_api.delete_security_group(security_group_id)
+        ovn_connection.execute_in_transaction(
+            self.idl,
+            [self._ovn_sec_group_api.delete_security_group(security_group_id)]
+            + self._build_delete_rules_commands(
+                self._list_rules_referring_to(security_group)
+            ),
         )
+
+    def _list_rules_referring_to(self, security_group):
+        """The rules of the other groups with this group as remote group."""
+        ids = (str(security_group.name), str(security_group.uuid))
+        return [
+            rule
+            for rule in self.list_security_group_rules()
+            if rule.external_ids.get(
+                SecurityGroupRuleMapper.OVN_SEC_GROUP_RULE_REMOTE_GROUP_ID
+            )
+            in ids
+            and rule.external_ids.get(
+                SecurityGroupRuleMapper.OVN_SEC_GROUP_RULE_SEC_GROUP_ID
+            )
+            not in ids
+        ]
+
+    def list_dangling_security_group_rules(self):
+        """The rules whose remote group does not exist any more.
+
+        Left behind by the deletion of their remote group before the
+        deletion removed them too. They match nothing in OVN.
+        """
+        dangling = []
+        for rule in self.list_security_group_rules():
+            remote_group_id = rule.external_ids.get(
+                SecurityGroupRuleMapper.OVN_SEC_GROUP_RULE_REMOTE_GROUP_ID
+            )
+            if remote_group_id and not self.security_group_exists(
+                remote_group_id
+            ):
+                dangling.append(rule)
+        return dangling
+
+    def remove_dangling_security_group_rules(self):
+        """Delete the dangling rules in one transaction; returns them."""
+        rules = self.list_dangling_security_group_rules()
+        if rules:
+            ovn_connection.execute_in_transaction(
+                self.idl, self._build_delete_rules_commands(rules)
+            )
+        return rules
+
+    def security_group_exists(self, security_group_id):
+        try:
+            self.get_security_group(security_group_id)
+        except ElementNotFoundError:
+            return False
+        return True
+
+    def _build_delete_rules_commands(self, rules):
+        """Commands deleting the rules, and bumping their groups' revision."""
+        by_group = {}
+        for rule in rules:
+            by_group.setdefault(self.get_security_group_id(rule), []).append(
+                rule
+            )
+        commands = []
+        for group_id, group_rules in by_group.items():
+            commands.extend(
+                self.build_delete_security_group_rule_command(rule)
+                for rule in group_rules
+            )
+            commands.append(self._ovn_sec_group_api.bump_revision(group_id))
+        return commands
 
     def update_security_group(
         self, sec_group_id, name, description, transaction

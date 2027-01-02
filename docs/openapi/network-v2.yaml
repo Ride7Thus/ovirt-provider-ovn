@@ -863,6 +863,9 @@ paths:
       tags: [security-groups]
       operationId: deleteSecurityGroup
       summary: Delete a security group
+      description: >-
+        The rules of other groups with this group as `remote_group_id` are
+        deleted with it, as in Neutron.
       responses:
         '204':
           description: Deleted.
