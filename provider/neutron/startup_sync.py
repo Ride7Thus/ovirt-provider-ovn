@@ -29,7 +29,11 @@ thread so that the HTTP servers do not wait for the NB connection:
   (NeutronApi.sync_load_balancer_vip_ports(), docs/specs/nlb.md);
 - the service proxy ports and ACLs of the networks follow the configuration,
   e.g. a changed `[NETWORK] ovn-service-proxy-port`
-  (NeutronApi.sync_service_proxies(), docs/specs/service_proxy.md).
+  (NeutronApi.sync_service_proxies(), docs/specs/service_proxy.md);
+- the DNS rows, DHCP domains and Copp rows of the networks follow
+  `[NETWORK] ovn-dns-enabled` and `ovn-dns-meter-rate`: written when it is
+  on, removed when it was turned off (NeutronApi.sync_dns_all(),
+  docs/specs/dns.md).
 
 The run holds the lock of the modifying API requests, so it does not
 interleave with one. A failure of a step is logged; the other steps still
@@ -47,6 +51,7 @@ def run(api_factory, lock):
     _sync_router_gateways(api_factory, lock)
     _sync_load_balancer_vip_ports(api_factory, lock)
     _sync_service_proxies(api_factory, lock)
+    _sync_dns(api_factory, lock)
 
 
 def _sync_service_proxies(api_factory, lock):
@@ -59,6 +64,20 @@ def _sync_service_proxies(api_factory, lock):
     if changed:
         logging.info(
             'Updated the service proxy of the networks %s', ', '.join(changed)
+        )
+
+
+def _sync_dns(api_factory, lock):
+    try:
+        with lock:
+            changed = api_factory().sync_dns_all()
+    except Exception:
+        logging.exception('Startup sync of the DNS records failed')
+        return
+    if changed:
+        logging.info(
+            'Synchronized the DNS records of the networks %s',
+            ', '.join(changed),
         )
 
 

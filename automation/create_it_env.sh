@@ -89,6 +89,8 @@ function configure_gateway_chassis {
   container_exec "$PROVIDER_ID" "
     printf '[NETWORK]\novn-gateway-chassis=%s\n' $OVN_GATEWAY_CHASSIS \
       > /etc/ovirt-provider-ovn/conf.d/20-gateway-chassis.conf && \
+    printf '[NETWORK]\novn-dns-enabled=true\n' \
+      > /etc/ovirt-provider-ovn/conf.d/30-dns.conf && \
     systemctl restart ovirt-provider-ovn
   "
   wait_for_provider

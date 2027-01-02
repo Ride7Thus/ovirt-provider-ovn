@@ -29,6 +29,7 @@ from netaddr import IPNetwork
 from ovsdbapp.backend.ovs_idl.idlutils import RowNotFound
 
 import constants as ovnconst
+import neutron.dns as dns
 import neutron.ip as ip_utils
 import neutron.service_proxy as service_proxy
 import neutron.validation as validate
@@ -187,7 +188,9 @@ class PortsApi(NeutronApiBase):
         port_security=None,
         security_groups=None,
         description=None,
+        dns_name=None,
     ):
+        self._validate_dns_name(network_id, dns_name)
         with self._allocation_lock(
             fixed_ips
         ), self.tx_manager.transaction() as tx:
@@ -201,6 +204,7 @@ class PortsApi(NeutronApiBase):
                 binding_host,
                 transaction=tx,
                 description=description or None,
+                dns_name=dns_name or None,
             )
             mac = mac or ip_utils.random_unique_mac(
                 self.ovn_north.list_lsp(), self.ovn_north.list_lrp()
@@ -231,12 +235,12 @@ class PortsApi(NeutronApiBase):
             self._update_port_security_groups_command(
                 port_id, security_groups, tx
             )
-        port_data = self._get_network_port(
-            self._wait_for_dynamic_address(
-                self.ovn_north.get_lsp(ovirt_lsp_id=port_id)
-            )
+        lsp = self._wait_for_dynamic_address(
+            self.ovn_north.get_lsp(ovirt_lsp_id=port_id)
         )
-        return self._serialize_port(port_data)
+        if dns_name:
+            self.sync_dns(network_id)
+        return self._serialize_port(self._get_network_port(lsp))
 
     @PortMapper.validate_update
     @PortMapper.map_from_rest
@@ -254,9 +258,11 @@ class PortsApi(NeutronApiBase):
         port_security=None,
         security_groups=None,
         description=None,
+        dns_name=None,
     ):
         port = self.ovn_north.get_lsp(ovirt_lsp_id=port_id)
         network_id = self._get_validated_port_network_id(port, network_id)
+        self._validate_dns_name(network_id, dns_name)
         current_mac = ip_utils.get_port_mac(port)
         mac = mac or current_mac
         if (fixed_ips is not None or mac != current_mac) and (
@@ -282,7 +288,17 @@ class PortsApi(NeutronApiBase):
                 binding_host,
                 transaction=tx,
                 description=description,
+                dns_name=dns_name or None,
             )
+            if dns_name == '' and dns.LSP_NAME in port.external_ids:
+                tx.add(
+                    self.idl.db_remove(
+                        ovnconst.TABLE_LSP,
+                        port.uuid,
+                        ovnconst.ROW_LSP_EXTERNAL_IDS,
+                        dns.LSP_NAME,
+                    )
+                )
             # Rewriting the addresses without fixed_ips would turn a static
             # address into a dynamic one, so only do it when they change.
             if fixed_ips is not None or mac != current_mac:
@@ -305,7 +321,28 @@ class PortsApi(NeutronApiBase):
         self._wait_for_dynamic_address(
             self.ovn_north.get_lsp(ovirt_lsp_id=port_id)
         )
+        if dns_name is not None or (
+            fixed_ips is not None and dns.LSP_NAME in port.external_ids
+        ):
+            self.sync_dns(network_id)
         return self.get_port(port_id)
+
+    def _validate_dns_name(self, network_id, dns_name):
+        """
+        A FQDN dns_name must be in the dns_domain of the network (neutron-lib
+        _validate_dns_name_with_dns_domain).
+        """
+        if not dns_name:
+            return
+        ls = self.ovn_north.get_ls(ls_id=network_id)
+        try:
+            dns.validate_dns_name_for_domain(
+                dns_name, ls.external_ids.get(dns.LS_DOMAIN, '')
+            )
+        except dns.DnsValueError as e:
+            raise BadRequestError(
+                'Invalid input for dns_name. Reason: {}.'.format(e)
+            )
 
     def _update_lsp_bound_lrp(self, port_id, fixed_ips):
         if not fixed_ips:
@@ -341,6 +378,7 @@ class PortsApi(NeutronApiBase):
         binding_host=None,
         transaction=None,
         description=None,
+        dns_name=None,
     ):
         return (
             self.ovn_north.create_ovn_update_command(ovnconst.TABLE_LSP, port)
@@ -348,6 +386,11 @@ class PortsApi(NeutronApiBase):
                 ovnconst.ROW_LSP_EXTERNAL_IDS,
                 {PortMapper.OVN_DEVICE_ID: device_id},
                 device_id,
+            )
+            .add(
+                ovnconst.ROW_LSP_EXTERNAL_IDS,
+                {dns.LSP_NAME: dns_name},
+                dns_name,
             )
             .add(
                 ovnconst.ROW_LSP_EXTERNAL_IDS,
@@ -654,9 +697,16 @@ class PortsApi(NeutronApiBase):
                 f'Port {port_id} belongs to a floating IP, '
                 'delete the floating IP instead'
             )
+        network_id = (
+            str(self._get_port_network(lsp).uuid)
+            if dns.LSP_NAME in lsp.external_ids
+            else None
+        )
         with self.tx_manager.transaction() as tx:
             self._disassociate_port_floatingips(str(lsp.name), tx)
             self.ovn_north.remove_lsp(port_id, transaction=tx)
+        if network_id:
+            self.sync_dns(network_id)
 
     def deactivate_port_security(
         self, port_id, transaction, old_port_security

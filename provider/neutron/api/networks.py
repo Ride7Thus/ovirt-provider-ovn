@@ -37,6 +37,7 @@ from __future__ import absolute_import
 
 import uuid
 import constants as ovnconst
+import neutron.dns as dns
 import neutron.ip as ip_utils
 import neutron.validation as validate
 from neutron.mappers.networks import NetworkMapper
@@ -88,6 +89,7 @@ class NetworksApi(NeutronApiBase):
         ovn_service_proxy_enabled=None,
         description=None,
         external=None,
+        dns_domain=None,
     ):
         validate_metadata_flag(ovn_metadata_enabled, bool(localnet), name)
         validate_service_proxy_flag(
@@ -108,6 +110,7 @@ class NetworksApi(NeutronApiBase):
                     transaction=tx,
                     description=description,
                     external=external,
+                    dns_domain=dns_domain,
                 )
             else:
                 network_id = self._create_network(
@@ -119,8 +122,12 @@ class NetworksApi(NeutronApiBase):
                     description=description,
                     external=external,
                     ovn_service_proxy=ovn_service_proxy_enabled,
+                    dns_domain=dns_domain,
                 )
-        return self._get_network(self.ovn_north.get_ls(ls_id=network_id))
+        ls = self.ovn_north.get_ls(ls_id=network_id)
+        if dns_domain:
+            self.sync_dns(str(ls.uuid))
+        return self._get_network(ls)
 
     def _create_network(
         self,
@@ -132,6 +139,7 @@ class NetworksApi(NeutronApiBase):
         description=None,
         external=None,
         ovn_service_proxy=None,
+        dns_domain=None,
     ):
         external_ids_dict = {
             NetworkMapper.OVN_NETWORK_NAME: name,
@@ -143,6 +151,8 @@ class NetworksApi(NeutronApiBase):
             )
         if description:
             external_ids_dict[NetworkMapper.OVN_DESCRIPTION] = description
+        if dns_domain:
+            external_ids_dict[dns.LS_DOMAIN] = dns_domain
         if external is not None:
             external_ids_dict[NetworkMapper.OVN_ROUTER_EXTERNAL] = str(
                 external
@@ -179,6 +189,7 @@ class NetworksApi(NeutronApiBase):
         transaction,
         description=None,
         external=None,
+        dns_domain=None,
     ):
         network_uuid = self._create_network(
             name,
@@ -187,6 +198,7 @@ class NetworksApi(NeutronApiBase):
             port_security_enabled,
             description=description,
             external=external,
+            dns_domain=dns_domain,
         )
         lsp_id = self._create_port(
             ovnconst.LOCALNET_SWITCH_PORT_NAME,
@@ -210,6 +222,7 @@ class NetworksApi(NeutronApiBase):
         ovn_service_proxy_enabled=None,
         description=None,
         external=None,
+        dns_domain=None,
     ):
         ls = self.ovn_north.get_ls(ls_id=network_id)
         validate_metadata_flag(
@@ -241,10 +254,12 @@ class NetworksApi(NeutronApiBase):
                 description=description,
                 external=external,
                 ovn_service_proxy=ovn_service_proxy_enabled,
+                dns_domain=dns_domain,
             )
             self._update_localnet_on_network(network_id, localnet, vlan, tx)
         self.sync_metadata(network_id)
         self.sync_service_proxy(network_id)
+        self.sync_dns(network_id)
         return self.get_network(network_id)
 
     def _update_network_data(
@@ -258,6 +273,7 @@ class NetworksApi(NeutronApiBase):
         description=None,
         external=None,
         ovn_service_proxy=None,
+        dns_domain=None,
     ):
         current_external_ids = self.ovn_north.get_ls(
             ls_id=network_id
@@ -287,6 +303,8 @@ class NetworksApi(NeutronApiBase):
             relevant_external_ids[NetworkMapper.OVN_ROUTER_EXTERNAL] = str(
                 external
             )
+        if dns_domain:
+            relevant_external_ids[dns.LS_DOMAIN] = dns_domain
         new_external_ids = self._generate_external_ids(
             current_external_ids, **relevant_external_ids
         )
@@ -297,6 +315,15 @@ class NetworksApi(NeutronApiBase):
             .add(ovnconst.ROW_LS_EXTERNAL_IDS, new_external_ids)
             .build_command()
         )
+        if dns_domain == '' and dns.LS_DOMAIN in current_external_ids:
+            transaction.add(
+                self.idl.db_remove(
+                    ovnconst.TABLE_LS,
+                    network_id,
+                    ovnconst.ROW_LS_EXTERNAL_IDS,
+                    dns.LS_DOMAIN,
+                )
+            )
         if mtu:
             self._update_networks_mtu(network_id, mtu, transaction)
 
@@ -416,6 +443,8 @@ class NetworksApi(NeutronApiBase):
                             subnet.uuid, transacion=tx
                         )
             tx.add(self.ovn_north.remove_ls(ls_id=network_id))
+            for command in self.dns_cleanup_commands(network):
+                tx.add(command)
 
     def _get_localnet_lsp(self, ls):
         for lsp in ls.ports:

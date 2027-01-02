@@ -283,6 +283,52 @@ class TestNetworkResponses(object):
     def test_port(self, port):
         validate(NETWORK_SPEC, 'Port', PortMapper.row2rest(port))
 
+    def test_dns_integration(self):
+        with mock.patch(
+            'neutron.mappers.networks.dns_enabled', return_value=True
+        ), mock.patch('neutron.mappers.ports.dns_enabled', return_value=True):
+            network = NetworkMapper.row2rest(
+                Network(ls(ovirt_dns_domain='example.org.'), None)
+            )
+            named = PortMapper.row2rest(
+                NetworkPort(
+                    lsp(ovirt_dns_name='vm1'),
+                    ls(ovirt_dns_domain='example.org.'),
+                    dhcp(),
+                    None,
+                )
+            )
+            unnamed = PortMapper.row2rest(
+                NetworkPort(lsp(), ls(), dhcp(), None)
+            )
+        assert network['dns_domain'] == 'example.org.'
+        assert named['dns_assignment'][0]['fqdn'] == 'vm1.example.org.'
+        assert unnamed['dns_name'] == ''
+        validate(NETWORK_SPEC, 'Network', network)
+        validate(NETWORK_SPEC, 'Port', named)
+        validate(NETWORK_SPEC, 'Port', unnamed)
+
+    @pytest.mark.parametrize(
+        'schema,body',
+        [
+            ('NetworkCreate', {'name': 'n', 'dns_domain': 'example.org.'}),
+            ('NetworkUpdate', {'dns_domain': ''}),
+            ('NetworkUpdate', {'dns_domain': None}),
+            ('PortCreate', {'network_id': NET_ID, 'dns_name': 'vm1'}),
+            ('PortUpdate', {'dns_name': 'vm1.example.org.'}),
+            ('PortUpdate', {'dns_name': None}),
+        ],
+    )
+    def test_dns_integration_requests(self, schema, body):
+        validate(NETWORK_SPEC, schema, body)
+        with mock.patch(
+            'neutron.mappers.networks.dns_enabled', return_value=True
+        ), mock.patch('neutron.mappers.ports.dns_enabled', return_value=True):
+            if schema.startswith('Network'):
+                assert NetworkMapper.dns_domain_from_rest(body) is not None
+            else:
+                assert PortMapper.dns_name_from_rest(body) is not None
+
     @pytest.mark.parametrize(
         'router',
         [
