@@ -22,6 +22,16 @@ To fix:
 - Check that the provider code still works with 3.x, not only the tests.
 - Remove the `ovsdbapp<3` pin from `tox.ini`.
 
+## Router routes: nexthop not checked
+
+Neutron refuses a route whose nexthop is not on a subnet connected to the
+router, and a nexthop that is an address of the router itself
+(`InvalidRoutes`, 400). The provider stores such a route, in a PUT of
+`routes` and in `add_extraroutes` alike (`docs/specs/extraroutes.md`).
+OVN ignores a route it can not resolve. To check it, compare the nexthop with
+the networks of the router's ports, including ports that an administrator
+linked with `peer`, so that routes through them stay possible.
+
 ## Network load balancer (Octavia v2 API): what is left
 
 The Octavia v2 API is served on `[PROVIDER] octavia-port` (design and

@@ -66,7 +66,9 @@ class RouterMapper(Mapper):
     def rest2row(wrapped_self, func, rest_data, router_id):
         name = rest_data.get(RouterMapper.REST_ROUTER_NAME)
         enabled = rest_data.get(RouterMapper.REST_ROUTER_ADMIN_STATE_UP, True)
-        routes = rest_data.get(RouterMapper.REST_ROUTER_ROUTES)
+        routes = RouterMapper.routes_from_rest(
+            rest_data.get(RouterMapper.REST_ROUTER_ROUTES)
+        )
 
         network, subnet, ip = RouterMapper._get_external_gateway_from_rest(
             rest_data
@@ -263,23 +265,122 @@ class RouterMapper(Mapper):
                         key=RouterMapper.REST_ROUTER_ENABLE_SNAT
                     )
                 )
-        routes = rest_data.get(RouterMapper.REST_ROUTER_ROUTES)
-        if routes:
-            for route in routes:
-                has_required_fields = (
-                    type(route) is dict
-                    and route.get(RouterMapper.REST_ROUTER_NEXTHOP) is not None
-                    and route.get(RouterMapper.REST_ROUTER_DESTINATION)
-                    is not None
+        RouterMapper.validate_routes(
+            rest_data.get(RouterMapper.REST_ROUTER_ROUTES)
+        )
+
+    @staticmethod
+    def validate_routes(routes):
+        """
+        Each route has a destination CIDR and a nexthop address of the same
+        IP version; null leaves the routes as they are.
+        """
+        if routes is None:
+            return
+        if not isinstance(routes, list):
+            raise RestDataError(
+                '{key} must be a list'.format(
+                    key=RouterMapper.REST_ROUTER_ROUTES
                 )
-                if not has_required_fields:
-                    raise RestDataError(
-                        'Static route must have {destination} and {nexthop} '
-                        'specified.'.format(
-                            destination=RouterMapper.REST_ROUTER_DESTINATION,
-                            nexthop=RouterMapper.REST_ROUTER_NEXTHOP,
-                        )
+            )
+        for route in routes:
+            has_required_fields = (
+                type(route) is dict
+                and route.get(RouterMapper.REST_ROUTER_NEXTHOP) is not None
+                and route.get(RouterMapper.REST_ROUTER_DESTINATION) is not None
+            )
+            if not has_required_fields:
+                raise RestDataError(
+                    'Static route must have {destination} and {nexthop} '
+                    'specified.'.format(
+                        destination=RouterMapper.REST_ROUTER_DESTINATION,
+                        nexthop=RouterMapper.REST_ROUTER_NEXTHOP,
                     )
+                )
+            RouterMapper._validate_route(
+                route[RouterMapper.REST_ROUTER_DESTINATION],
+                route[RouterMapper.REST_ROUTER_NEXTHOP],
+            )
+
+    @staticmethod
+    def _validate_route(destination, nexthop):
+        destination_version = ip_utils.cidr_version(destination)
+        if destination_version is None:
+            raise RestDataError(
+                'Invalid route destination {}: a CIDR is expected'.format(
+                    destination
+                )
+            )
+        nexthop_version = ip_utils.address_version(nexthop)
+        if nexthop_version is None:
+            raise RestDataError(
+                'Invalid route nexthop {}: an IP address is expected'.format(
+                    nexthop
+                )
+            )
+        if destination_version != nexthop_version:
+            raise RestDataError(
+                'The route to {} and its nexthop {} are of different IP '
+                'versions'.format(destination, nexthop)
+            )
+
+    @staticmethod
+    def routes_from_rest(routes):
+        """The validated routes, as OVN stores them; None stays None."""
+        if routes is None:
+            return None
+        return [
+            dict(
+                zip(
+                    (
+                        RouterMapper.REST_ROUTER_DESTINATION,
+                        RouterMapper.REST_ROUTER_NEXTHOP,
+                    ),
+                    ip_utils.normalize_route(
+                        route[RouterMapper.REST_ROUTER_DESTINATION],
+                        route[RouterMapper.REST_ROUTER_NEXTHOP],
+                    ),
+                )
+            )
+            for route in routes
+        ]
+
+
+class ExtraRoutesMapper(Mapper):
+    """
+    The body of add_extraroutes and remove_extraroutes: {"router":
+    {"routes": [...]}}, without the envelope here. The answer is the
+    router, mapped by the API method.
+    """
+
+    @staticmethod
+    def rest2row(wrapped_self, func, rest_data, router_id):
+        return func(
+            wrapped_self,
+            router_id=router_id,
+            routes=RouterMapper.routes_from_rest(
+                rest_data[RouterMapper.REST_ROUTER_ROUTES]
+            ),
+        )
+
+    @staticmethod
+    def validate_add_rest_input(rest_data):
+        raise MethodNotAllowedError(
+            'POST requests to extra routes are not supported'
+        )
+
+    @staticmethod
+    def validate_update_rest_input(rest_data):
+        if not isinstance(rest_data, dict):
+            raise RestDataError('The router must be an object')
+        routes = rest_data.get(RouterMapper.REST_ROUTER_ROUTES)
+        if routes is None:
+            raise RestDataError(
+                '{key} must be specified'.format(
+                    key=RouterMapper.REST_ROUTER_ROUTES
+                )
+            )
+        RouterMapper.validate_routes(routes)
 
 
 class BaseRouterInterfaceMapper(Mapper):

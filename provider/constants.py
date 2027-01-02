@@ -100,7 +100,10 @@ TABLE_ADDRESS_SET = 'Address_Set'
 
 # Extensions
 EXTENSION_UPDATED = '2022-02-28T00:00:00-00:00'
-SUPPORTED_EXTENSIONS = [('Neutron Extra Route', 'extraroute')]
+SUPPORTED_EXTENSIONS = [
+    ('Neutron Extra Route', 'extraroute'),
+    ('Atomically add/remove extra routes', 'extraroute-atomic'),
+]
 
 TABLE_NAT = 'NAT'
 ROW_NAT_LOGICAL_PORT = 'logical_port'

@@ -60,6 +60,7 @@ from neutron.mappers.networks import NetworkMapper  # noqa: E402
 from neutron.mappers.ports import NetworkPort  # noqa: E402
 from neutron.mappers.ports import PortMapper  # noqa: E402
 from neutron.mappers.routers import AddRouterInterfaceMapper  # noqa: E402
+from neutron.mappers.routers import ExtraRoutesMapper  # noqa: E402
 from neutron.mappers.routers import Router  # noqa: E402
 from neutron.mappers.routers import RouterInterface  # noqa: E402
 from neutron.mappers.routers import RouterMapper  # noqa: E402
@@ -650,6 +651,22 @@ FULL_REQUESTS = [
         'RouterUpdate',
         RouterMapper.validate_update_rest_input,
         {'external_gateway_info': None},
+    ),
+    (
+        'ExtraRoutes',
+        ExtraRoutesMapper.validate_update_rest_input,
+        {
+            'routes': [
+                {'destination': '10.2.0.0/24', 'nexthop': '10.99.0.2'},
+                {'destination': '10.2.0.0/24', 'nexthop': '10.99.0.3'},
+                {'destination': 'fd00:2::/64', 'nexthop': 'fd00:99::2'},
+            ]
+        },
+    ),
+    (
+        'ExtraRoutes',
+        ExtraRoutesMapper.validate_update_rest_input,
+        {'routes': []},
     ),
     (
         'SecurityGroupCreate',

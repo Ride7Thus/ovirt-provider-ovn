@@ -219,17 +219,42 @@ def is_ip_available_in_network(network, ip):
 
 
 def diff_routes(new_rest_routes, db_routes):
-    if new_rest_routes is None:
-        new_rest_routes = []
-    if db_routes is None:
-        db_routes = []
-    new_set = set([(d['destination'], d['nexthop']) for d in new_rest_routes])
-    old_set = set([(d.ip_prefix, d.nexthop) for d in db_routes])
+    """
+    The routes to add and to remove, each a sorted list of (destination,
+    nexthop) pairs: a router may have several routes to one destination
+    (ECMP), so a route is the pair, not its destination.
+    """
+    new_set = {(d['destination'], d['nexthop']) for d in new_rest_routes or []}
+    old_set = {(d.ip_prefix, d.nexthop) for d in db_routes or []}
+    return sorted(new_set - old_set), sorted(old_set - new_set)
 
-    return (
-        dict(new_set - old_set),
-        dict(old_set - new_set),
-    )
+
+def normalize_route(destination, nexthop):
+    """The destination and nexthop as OVN stores them."""
+    return str(IPNetwork(destination)), str(IPAddress(nexthop))
+
+
+def cidr_version(candidate):
+    """
+    4 or 6 for a string with a CIDR, else None. An address without a prefix
+    length is a host route, as the provider always took it.
+    """
+    if not isinstance(candidate, str):
+        return None
+    try:
+        return IPNetwork(candidate).version
+    except (AddrFormatError, TypeError, ValueError):
+        return None
+
+
+def address_version(candidate):
+    """4 or 6 for a string with an IP address, else None."""
+    if not isinstance(candidate, str):
+        return None
+    try:
+        return IPAddress(candidate).version
+    except (AddrFormatError, TypeError, ValueError):
+        return None
 
 
 def get_ip_with_mask(ip, cidr):

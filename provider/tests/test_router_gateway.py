@@ -300,17 +300,24 @@ class TestGatewayDefaultRoute(object):
             lr, [{'destination': '192.168.60.0/24', 'nexthop': '10.0.0.253'}]
         )
         tx = api.tx_manager.transaction.return_value.__enter__.return_value
-        api.ovn_north.remove_static_route.assert_called_once_with(
-            lr, '192.168.50.0/24', transaction=tx
+        api.ovn_north.remove_extra_routes.assert_called_once_with(
+            ROUTER_ID, [('192.168.50.0/24', '10.0.0.254')], transaction=tx
         )
-        api.ovn_north.add_route.assert_called_once_with(
-            ROUTER_ID, '192.168.60.0/24', '10.0.0.253', transaction=tx
+        api.ovn_north.add_extra_routes.assert_called_once_with(
+            ROUTER_ID, [('192.168.60.0/24', '10.0.0.253')], transaction=tx
         )
 
     def test_put_empty_routes_keeps_the_gateway_route(self):
         lr = make_router_lr([GW_ROUTE])
         api = self._update_routes(lr, [])
         api.ovn_north.remove_static_route.assert_not_called()
+        api.ovn_north.remove_extra_routes.assert_called_once_with(
+            ROUTER_ID,
+            [],
+            transaction=(
+                api.tx_manager.transaction.return_value.__enter__.return_value
+            ),
+        )
 
     def test_put_default_route_on_a_router_with_gateway(self):
         lr = make_router_lr([GW_ROUTE])
@@ -328,9 +335,9 @@ class TestGatewayDefaultRoute(object):
     def test_put_routes_without_gateway_replaces_a_default_route(self):
         lr = make_router_lr([GW_ROUTE], gateway=False)
         api = self._update_routes(lr, [])
-        api.ovn_north.remove_static_route.assert_called_once_with(
-            lr,
-            ovnconst.DEFAULT_ROUTE4,
+        api.ovn_north.remove_extra_routes.assert_called_once_with(
+            ROUTER_ID,
+            [(ovnconst.DEFAULT_ROUTE4, '172.16.0.1')],
             transaction=(
                 api.tx_manager.transaction.return_value.__enter__.return_value
             ),

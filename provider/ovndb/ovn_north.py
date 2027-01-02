@@ -43,6 +43,8 @@ from ovndb.ha_chassis_group_command import SetHaChassisGroupCommand
 from ovndb.ovn_security_groups import OvnSecurityGroupApi
 from ovndb.ovn_security_groups import SecurityGroupException
 from ovndb.ovn_security_groups import only_rules_with_allowed_actions
+from ovndb.static_routes_command import AddStaticRoutesCommand
+from ovndb.static_routes_command import RemoveStaticRoutesCommand
 
 
 def accepts_single_arg(f):
@@ -139,6 +141,22 @@ class OvnNorth(object):
     @optionally_use_transactions
     def add_route(self, lrp_id, prefix, nexthop, transaction=None):
         return self.idl.lr_route_add(lrp_id, prefix, nexthop)
+
+    @optionally_use_transactions
+    def add_extra_routes(self, lr_id, routes, transaction=None):
+        """
+        Add the (destination, nexthop) routes set by the client that the
+        router does not have; routes to a destination via other nexthops
+        are kept (ECMP), as neutron's routes are a set of pairs.
+        """
+        if routes:
+            return AddStaticRoutesCommand(self.idl, lr_id, routes)
+
+    @optionally_use_transactions
+    def remove_extra_routes(self, lr_id, routes, transaction=None):
+        """Remove the router's routes that match a (destination, nexthop)."""
+        if routes:
+            return RemoveStaticRoutesCommand(self.idl, lr_id, routes)
 
     @optionally_use_transactions
     def update_exclude_ips(
