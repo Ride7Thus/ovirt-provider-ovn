@@ -20,8 +20,10 @@
 from __future__ import absolute_import
 
 import constants as ovnconst
+import neutron.dns as dns
 from handlers.base_handler import ElementNotFoundError
 from neutron.api.base import NeutronApiBase
+from ovirt_provider_config_common import dns_enabled
 
 
 # The resource APIs are mixins of NeutronApi and call each other through
@@ -35,7 +37,7 @@ class ExtensionsApi(NeutronApiBase):
     @staticmethod
     def list_extensions():
         extensions = []
-        for name, alias in ovnconst.SUPPORTED_EXTENSIONS:
+        for name, alias in supported_extensions():
             extensions.append(
                 {
                     'updated': ovnconst.EXTENSION_UPDATED,
@@ -49,9 +51,20 @@ class ExtensionsApi(NeutronApiBase):
 
     @staticmethod
     def get_extension(ext_alias):
-        for _, alias in ovnconst.SUPPORTED_EXTENSIONS:
+        for _, alias in supported_extensions():
             if ext_alias == alias:
                 return
         raise ElementNotFoundError(
             f'Cannot find extension with alias "{ext_alias}"'
         )
+
+
+def supported_extensions():
+    """
+    dns-integration is listed only while the provider serves it, so that
+    clients show dns_domain and dns_name only then.
+    """
+    extensions = list(ovnconst.SUPPORTED_EXTENSIONS)
+    if dns_enabled():
+        extensions.append(dns.EXTENSION)
+    return extensions

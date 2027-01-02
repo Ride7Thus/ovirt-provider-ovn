@@ -118,6 +118,7 @@ class SubnetsApi(NeutronApiBase):
             if self._is_port_address_value_static(port.type):
                 continue
             self._attach_port_to_subnet(port, subnet, int(ip_version))
+        self.sync_dns(network_id)
 
         return self.get_subnet(subnet.uuid)
 
@@ -231,6 +232,7 @@ class SubnetsApi(NeutronApiBase):
         network_id = subnet.external_ids[SubnetMapper.OVN_NETWORK_ID]
         self.sync_metadata(network_id)
         self.sync_service_proxy(network_id)
+        self.sync_dns(network_id)
 
         return self.get_subnet(subnet_id)
 
@@ -251,3 +253,4 @@ class SubnetsApi(NeutronApiBase):
             self.get_update_port_addr_command(
                 port, network_id=network_id
             ).execute()
+        self.sync_dns(network_id)

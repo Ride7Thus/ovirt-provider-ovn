@@ -407,6 +407,86 @@ class TestPorts(object):
         assert disabled['admin_state_up'] is False
 
 
+@pytest.fixture
+def dns_integration():
+    aliases = ids(osc('extension list --network'), 'Alias')
+    if 'dns-integration' not in aliases:
+        pytest.skip('the provider runs without ovn-dns-enabled')
+
+
+class TestDns(object):
+    """
+    The dns-integration extension (docs/specs/dns.md), where the provider
+    serves it.
+    """
+
+    def test_lifecycle(self, dns_integration, cleanup):
+        net = osc(
+            'network create {} --dns-domain Example.ORG.'.format(unique('dns'))
+        )
+        cleanup('network delete ' + net['id'])
+        assert net['dns_domain'] == 'example.org.'
+        sub = osc(
+            'subnet create {} --network {} --subnet-range 10.43.0.0/24'.format(
+                unique('dns-sub'), net['id']
+            )
+        )
+        cleanup('subnet delete ' + sub['id'])
+        port = osc(
+            'port create {} --network {} --dns-name VM1 '
+            '--fixed-ip ip-address=10.43.0.10'.format(
+                unique('dns-port'), net['id']
+            )
+        )
+        cleanup('port delete ' + port['id'])
+        assert port['dns_name'] == 'vm1'
+        assert port['dns_assignment'] == [
+            {
+                'hostname': 'vm1',
+                'ip_address': '10.43.0.10',
+                'fqdn': 'vm1.example.org.',
+            }
+        ]
+
+        osc('port set --dns-name db.example.org. ' + port['id'], output=False)
+        shown = osc('port show ' + port['id'])
+        assert shown['dns_assignment'][0]['hostname'] == 'db'
+
+        osc('network set --dns-domain corp.test. ' + net['id'], output=False)
+        assert osc('network show ' + net['id'])['dns_domain'] == 'corp.test.'
+        shown = osc('port show ' + port['id'])
+        assert shown['dns_assignment'][0]['fqdn'] == 'db.example.org.'
+
+        osc("port set --dns-name '' " + port['id'], output=False)
+        shown = osc('port show ' + port['id'])
+        assert shown['dns_name'] == ''
+        assert shown['dns_assignment'][0]['hostname'] == 'host-10-43-0-10'
+
+    def test_invalid_names_are_refused_with_a_reason(
+        self, dns_integration, cleanup
+    ):
+        error = osc_fails(
+            'network create {} --dns-domain example.org'.format(unique('d'))
+        )
+        assert 'is not a FQDN' in error
+        net = osc(
+            'network create {} --dns-domain example.org.'.format(unique('d'))
+        )
+        cleanup('network delete ' + net['id'])
+        error = osc_fails(
+            'port create {} --network {} --dns-name vm_1'.format(
+                unique('p'), net['id']
+            )
+        )
+        assert 'not a valid PQDN or FQDN' in error
+        error = osc_fails(
+            'port create {} --network {} --dns-name vm1.other.org.'.format(
+                unique('p'), net['id']
+            )
+        )
+        assert 'dns_domain of the network' in error
+
+
 class TestSecurityGroups(object):
     def test_lifecycle(self, cleanup):
         name = unique('sg')

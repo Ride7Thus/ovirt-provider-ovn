@@ -24,6 +24,8 @@ import constants as ovnconst
 from ovirt_provider_config_common import dhcp_mtu
 from ovirt_provider_config_common import tenant_id
 from ovirt_provider_config_common import max_allowed_mtu
+from ovirt_provider_config_common import dns_enabled
+import neutron.dns as dns
 import neutron.metadata as metadata
 import neutron.service_proxy as service_proxy
 from neutron.mappers.base import Mapper
@@ -130,6 +132,7 @@ class NetworkMapper(Mapper):
         ovn_service_proxy = rest_network_data.get(
             NetworkMapper.REST_OVN_SERVICE_PROXY_ENABLED
         )
+        dns_domain = NetworkMapper.dns_domain_from_rest(rest_network_data)
         description = Mapper.description_from_rest(rest_network_data)
         external = rest_network_data.get(NetworkMapper.REST_ROUTER_EXTERNAL)
         if network_id:
@@ -145,6 +148,7 @@ class NetworkMapper(Mapper):
                 ovn_service_proxy_enabled=ovn_service_proxy,
                 description=description,
                 external=external,
+                dns_domain=dns_domain,
             )
         return func(
             wrapped_self,
@@ -157,7 +161,25 @@ class NetworkMapper(Mapper):
             ovn_service_proxy_enabled=ovn_service_proxy,
             description=description,
             external=external,
+            dns_domain=dns_domain,
         )
+
+    @staticmethod
+    def dns_domain_from_rest(rest_data):
+        """
+        The dns_domain of the request in lower case, None when it has none or
+        the dns-integration option is off: the provider then ignores it, as
+        it did before the option existed.
+        """
+        if not dns_enabled() or dns.REST_DNS_DOMAIN not in rest_data:
+            return None
+        value = rest_data[dns.REST_DNS_DOMAIN]
+        try:
+            return dns.validate_dns_domain('' if value is None else value)
+        except dns.DnsValueError as e:
+            raise RestDataError(
+                'Invalid input for dns_domain. Reason: {}.'.format(e)
+            )
 
     @staticmethod
     def row2rest(network):
@@ -196,6 +218,10 @@ class NetworkMapper(Mapper):
             ls.external_ids.get(NetworkMapper.OVN_MTU, dhcp_mtu())
         )
         result.update(NetworkMapper._row2rest_service_proxy(ls))
+        if dns_enabled():
+            result[dns.REST_DNS_DOMAIN] = ls.external_ids.get(
+                dns.LS_DOMAIN, ''
+            )
         result.update(NetworkMapper._row2rest_localnet(localnet_lsp))
         return result
 

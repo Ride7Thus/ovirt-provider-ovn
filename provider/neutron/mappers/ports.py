@@ -23,7 +23,9 @@ from collections import namedtuple
 from netaddr import AddrFormatError
 from netaddr import EUI
 from netaddr import IPAddress
+import neutron.dns as dns
 import neutron.ip as ip_utils
+from ovirt_provider_config_common import dns_enabled
 from ovirt_provider_config_common import tenant_id
 from neutron.mappers.base import Mapper
 from neutron.mappers.base import RestDataError
@@ -73,6 +75,7 @@ class PortMapper(Mapper):
         port_security = rest_data.get(PortMapper.REST_PORT_SECURITY_ENABLED)
         security_groups = rest_data.get(PortMapper.REST_PORT_SECURITY_GROUPS)
         description = Mapper.description_from_rest(rest_data)
+        dns_name = PortMapper.dns_name_from_rest(rest_data)
 
         if port_id:
             return func(
@@ -89,6 +92,7 @@ class PortMapper(Mapper):
                 port_security=port_security,
                 security_groups=security_groups,
                 description=description,
+                dns_name=dns_name,
             )
         else:
             return func(
@@ -104,6 +108,24 @@ class PortMapper(Mapper):
                 port_security=port_security,
                 security_groups=security_groups,
                 description=description,
+                dns_name=dns_name,
+            )
+
+    @staticmethod
+    def dns_name_from_rest(rest_data):
+        """
+        The dns_name of the request in lower case, None when it has none or
+        the dns-integration option is off: the provider then ignores it, as
+        it did before the option existed.
+        """
+        if not dns_enabled() or dns.REST_DNS_NAME not in rest_data:
+            return None
+        value = rest_data[dns.REST_DNS_NAME]
+        try:
+            return dns.validate_dns_name_format('' if value is None else value)
+        except dns.DnsValueError as e:
+            raise RestDataError(
+                'Invalid input for dns_name. Reason: {}.'.format(e)
             )
 
     @staticmethod
@@ -163,6 +185,14 @@ class PortMapper(Mapper):
         if lsp.options and PortMapper.OVN_REQUESTED_CHASSIS in lsp.options:
             binding_host = lsp.options[PortMapper.OVN_REQUESTED_CHASSIS]
             rest_data[PortMapper.REST_PORT_BINDING_HOST] = binding_host
+        if dns_enabled():
+            dns_name = lsp.external_ids.get(dns.LSP_NAME, '')
+            rest_data[dns.REST_DNS_NAME] = dns_name
+            rest_data[dns.REST_DNS_ASSIGNMENT] = dns.assignment(
+                dns_name,
+                ls.external_ids.get(dns.LS_DOMAIN, ''),
+                ip_utils.get_port_ips(lsp, lrp),
+            )
         return rest_data
 
     @staticmethod

@@ -103,6 +103,34 @@ Not planned yet:
 - Several subnets per network, and so IPv4 and IPv6 addresses on one port;
   allowed address pairs.
 
+## Names in the DNS of OVN: what is left
+
+`docs/specs/dns.md` is implemented behind `[NETWORK] ovn-dns-enabled`.
+Open:
+
+- The meter of `ovn-dns-meter-rate` limits nothing on the hosts tested: Open
+  vSwitch 2.15.8 and 2.17.9 with the kernel datapath answered 500 of 500
+  queries in a second with a fair meter of 10 or 50, and the meter counted
+  no packet (`docs/specs/dns.md`). To find out: whether a newer Open vSwitch
+  or the userspace datapath applies a meter to `controller(...,pause)`; if
+  none does, say so in the README or drop the option. The rate of 1000 is
+  still a guess.
+- Guests with glibc, systemd-resolved, musl and Windows, on every OVN
+  version hosts may have, are not tried; `ovn-owned` (OVN 24.03) is written
+  when the NB schema has it, which was checked only with unit tests.
+- The engine: whether VM names are unique regardless of case and in the
+  installation or only in a data center; the coVirt Engine sends the VM
+  name as `dns_name` only when the extension is listed.
+- Whether the network data of ovirt-ovn-metadata-agent can carry the
+  search list.
+- `dns_domain` and `dns_name` of floating IPs (extension
+  `dns-domain-ports`, Designate) are not served.
+- The meter `ovirt-dns` stays after the last network with DNS is deleted,
+  until the provider starts again.
+- A FQDN `dns_name` stays when the `dns_domain` of its network changes, and
+  its records keep the old domain; Neutron refuses the FQDN only when it is
+  set.
+
 ## Floating IPs on an external network without a localnet port
 
 On an external network that is an overlay network (no physical network,

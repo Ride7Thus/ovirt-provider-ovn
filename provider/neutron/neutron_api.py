@@ -31,6 +31,7 @@ from neutron.api.extensions import ExtensionsApi
 from neutron.api.load_balancers import LoadBalancersApi
 from neutron.api.metadata import MetadataApi
 from neutron.api.service_proxy import ServiceProxyApi
+from neutron.api.dns import DnsApi
 
 
 class NeutronApi(
@@ -46,6 +47,7 @@ class NeutronApi(
     LoadBalancersApi,
     MetadataApi,
     ServiceProxyApi,
+    DnsApi,
 ):
     """
     The neutron API served by the provider. Each resource is

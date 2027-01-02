@@ -105,6 +105,10 @@ from ovirt_provider_config import KEY_SSL_KEY_FILE
 from ovirt_provider_config import KEY_URL_FILTER_EXCEPTION
 from ovirt_provider_config import KEY_NETWORK_SERVICE_PROXY_PORT
 from ovirt_provider_config import DEFAULT_NETWORK_SERVICE_PROXY_PORT
+from ovirt_provider_config import KEY_NETWORK_DNS_ENABLED
+from ovirt_provider_config import DEFAULT_NETWORK_DNS_ENABLED
+from ovirt_provider_config import KEY_NETWORK_DNS_METER_RATE
+from ovirt_provider_config import DEFAULT_NETWORK_DNS_METER_RATE
 from ovirt_provider_config import KEY_VALIDATION_MAX_ALLOWED_MTU
 from ovirt_provider_config import CONFIG_SECTION_SECURITY_GROUPS
 from ovirt_provider_config import DEFAULT_AUTH_TOKEN_VALIDATION_CACHE
@@ -508,6 +512,37 @@ def service_proxy_port():
         raise ValueError(
             f'[{CONFIG_SECTION_NETWORK}] {KEY_NETWORK_SERVICE_PROXY_PORT} '
             f'must be a TCP port, 1 to 65535, not {value}'
+        )
+    return value
+
+
+def dns_enabled():
+    """
+    Whether the administrator confirmed that OVN on all hosts answers DNS
+    correctly, which turns the dns-integration extension on
+    (docs/specs/dns.md).
+    """
+    return ovirt_provider_config.getboolean(
+        CONFIG_SECTION_NETWORK,
+        KEY_NETWORK_DNS_ENABLED,
+        DEFAULT_NETWORK_DNS_ENABLED,
+    )
+
+
+def dns_meter_rate():
+    """
+    DNS queries per second each host takes for one network, 0 for no limit;
+    raises ValueError for a negative value.
+    """
+    value = ovirt_provider_config.getint(
+        CONFIG_SECTION_NETWORK,
+        KEY_NETWORK_DNS_METER_RATE,
+        DEFAULT_NETWORK_DNS_METER_RATE,
+    )
+    if value < 0:
+        raise ValueError(
+            f'[{CONFIG_SECTION_NETWORK}] {KEY_NETWORK_DNS_METER_RATE} must '
+            f'not be negative, not {value}'
         )
     return value
 
