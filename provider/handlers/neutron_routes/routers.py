@@ -33,6 +33,8 @@ ROUTERS = 'routers'
 ROUTER_ENTITY = 'routers/{router_id}'
 ADD_ROUTER_INTERFACE = 'routers/{router_id}/add_router_interface'
 DELETE_ROUTER_INTERFACE = 'routers/{router_id}/remove_router_interface'
+ADD_EXTRAROUTES = 'routers/{router_id}/add_extraroutes'
+REMOVE_EXTRAROUTES = 'routers/{router_id}/remove_extraroutes'
 
 
 @rest(GET, ROUTERS, _responses)
@@ -79,3 +81,19 @@ def put_remove_router_interface(nb_db, content, parameters):
         get_entity(content), parameters[ROUTER_ID]
     )
     return Response(result)
+
+
+@rest(PUT, ADD_EXTRAROUTES, _responses)
+def put_add_extraroutes(nb_db, content, parameters):
+    router = nb_db.add_extraroutes(
+        get_entity(content, 'router'), parameters[ROUTER_ID]
+    )
+    return Response({'router': router})
+
+
+@rest(PUT, REMOVE_EXTRAROUTES, _responses)
+def put_remove_extraroutes(nb_db, content, parameters):
+    router = nb_db.remove_extraroutes(
+        get_entity(content, 'router'), parameters[ROUTER_ID]
+    )
+    return Response({'router': router})

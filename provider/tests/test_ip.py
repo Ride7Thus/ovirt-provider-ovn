@@ -91,32 +91,42 @@ def test_diff_routes():
     ]
 
     added, deleted = ip_utils.diff_routes(rest_routes, db_routes)
-    assert len(added) == 2
-    assert len(deleted) == 2
-    assert rest_routes[0]['destination'] in added
-    assert rest_routes[1]['destination'] in added
-    assert db_routes[0].ip_prefix in deleted
-    assert db_routes[2].ip_prefix in deleted
+    assert added == [('1.1.1.0/24', '1.1.1.1'), ('1.1.2.0/24', '1.1.2.1')]
+    assert deleted == [('1.1.2.0/24', '1.1.2.100'), ('1.1.4.0/24', '1.1.4.1')]
 
 
 def test_diff_routes_all_empty():
-    assert ({}, {}) == ip_utils.diff_routes(None, None)
-    assert ({}, {}) == ip_utils.diff_routes([], [])
+    assert ([], []) == ip_utils.diff_routes(None, None)
+    assert ([], []) == ip_utils.diff_routes([], [])
 
 
 def test_diff_routes_only_new():
     route = {'destination': '1.1.1.0/24', 'nexthop': '1.1.1.1'}
     assert (
-        {route['destination']: route['nexthop']},
-        {},
+        [(route['destination'], route['nexthop'])],
+        [],
     ) == ip_utils.diff_routes([route], [])
 
 
 def test_diff_routes_only_db():
     route = Route('1.1.2.0/24', '1.1.2.100')
-    assert ({}, {route.ip_prefix: route.nexthop}) == ip_utils.diff_routes(
+    assert ([], [(route.ip_prefix, route.nexthop)]) == ip_utils.diff_routes(
         None, [route]
     )
+
+
+def test_diff_routes_keeps_every_nexthop_of_a_destination():
+    rest_routes = [
+        {'destination': '1.1.1.0/24', 'nexthop': '1.1.1.1'},
+        {'destination': '1.1.1.0/24', 'nexthop': '1.1.1.2'},
+    ]
+    db_routes = [
+        Route('1.1.1.0/24', '1.1.1.2'),
+        Route('1.1.1.0/24', '1.1.1.3'),
+    ]
+    added, deleted = ip_utils.diff_routes(rest_routes, db_routes)
+    assert added == [('1.1.1.0/24', '1.1.1.1')]
+    assert deleted == [('1.1.1.0/24', '1.1.1.3')]
 
 
 def test_diff_routes_ipv6():
@@ -129,10 +139,8 @@ def test_diff_routes_ipv6():
     ]
 
     added, deleted = ip_utils.diff_routes(rest_routes, db_routes)
-    assert len(added) == 1
-    assert len(deleted) == 1
-    assert rest_routes[0]['destination'] in added
-    assert db_routes[0].ip_prefix in deleted
+    assert added == [('fd:10::/64', 'fd:10::1')]
+    assert deleted == [('fd:20::/64', 'fd:20::1')]
 
 
 Network = namedtuple('Network', ['ports', 'other_config'])

@@ -604,6 +604,74 @@ class TestRouters(object):
         assert shown['device_owner'] == 'network:router_interface'
         assert shown['device_id'] == router['id']
 
+    def test_two_routers_through_a_transit_network(self, subnet, cleanup):
+        """
+        Two routers linked as in neutron: a transit network whose gateway
+        address is the interface of the first router, a port of it the
+        interface of the second, and routes to the other side on both,
+        added and removed with router add/remove route (extraroute-atomic).
+        """
+        r1, r2 = (osc('router create ' + unique(n))['id'] for n in 'ab')
+        cleanup('router delete ' + r1)
+        cleanup('router delete ' + r2)
+        net2 = osc('network create ' + unique('net2'))['id']
+        cleanup('network delete ' + net2)
+        sub2 = osc(
+            'subnet create {} --network {} --subnet-range 10.41.0.0/24 '
+            '--gateway 10.41.0.1'.format(unique('sub2'), net2)
+        )['id']
+        cleanup('subnet delete ' + sub2)
+        transit = osc('network create ' + unique('transit'))['id']
+        cleanup('network delete ' + transit)
+        transit_sub = osc(
+            'subnet create {} --network {} --subnet-range 10.99.0.0/29 '
+            '--gateway 10.99.0.1'.format(unique('transit'), transit)
+        )['id']
+        cleanup('subnet delete ' + transit_sub)
+
+        for router, sub in ((r1, subnet['id']), (r1, transit_sub), (r2, sub2)):
+            osc('router add subnet {} {}'.format(router, sub), output=False)
+            cleanup('router remove subnet {} {}'.format(router, sub))
+        error = osc_fails('router add subnet {} {}'.format(r2, transit_sub))
+        assert 'already connected to router' in error
+        port = osc(
+            'port create {} --network {} --fixed-ip '
+            'subnet={},ip-address=10.99.0.2'.format(
+                unique('r2-transit'), transit, transit_sub
+            )
+        )['id']
+        cleanup('port delete ' + port)
+        osc('router add port {} {}'.format(r2, port), output=False)
+        cleanup('router remove port {} {}'.format(r2, port))
+
+        to_r2 = {'destination': '10.41.0.0/24', 'nexthop': '10.99.0.2'}
+        to_r1 = {'destination': '10.40.0.0/24', 'nexthop': '10.99.0.1'}
+        second = {'destination': '10.41.0.0/24', 'nexthop': '10.99.0.3'}
+
+        def add_route(router, route):
+            return osc(
+                'router add route --route destination={},gateway={} '
+                '{}'.format(route['destination'], route['nexthop'], router)
+            )['routes']
+
+        def remove_route(router, route):
+            return osc(
+                'router remove route --route destination={},gateway={} '
+                '{}'.format(route['destination'], route['nexthop'], router)
+            )['routes']
+
+        cleanup('router set --no-route ' + r1)
+        cleanup('router set --no-route ' + r2)
+        assert add_route(r1, to_r2) == [to_r2]
+        assert add_route(r2, to_r1) == [to_r1]
+        assert add_route(r1, to_r2) == [to_r2]
+        ecmp = add_route(r1, second)
+        assert sorted(ecmp, key=lambda r: r['nexthop']) == [to_r2, second]
+        assert remove_route(r1, second) == [to_r2]
+        assert remove_route(r1, second) == [to_r2]
+        assert osc('router show ' + r1)['routes'] == [to_r2]
+        assert osc('router show ' + r2)['routes'] == [to_r1]
+
 
 class TestFloatingIps(object):
     @pytest.fixture

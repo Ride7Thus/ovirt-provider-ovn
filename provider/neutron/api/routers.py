@@ -26,6 +26,7 @@ import neutron.ip as ip_utils
 import neutron.validation as validate
 from handlers.base_handler import ConflictError
 from handlers.base_handler import ElementNotFoundError
+from neutron.mappers.routers import ExtraRoutesMapper
 from neutron.mappers.routers import Router
 from neutron.mappers.routers import RouterMapper
 from neutron.api.base import NeutronApiBase
@@ -118,14 +119,75 @@ class RoutersApi(NeutronApiBase):
             gw_ip=gateway_ip,
         )
 
-    def _add_routes_to_router(self, router_id, routes, transaction):
-        for route in routes or []:
-            self.ovn_north.add_route(
-                lrp_id=router_id,
-                prefix=route[RouterMapper.REST_ROUTER_DESTINATION],
-                nexthop=route[RouterMapper.REST_ROUTER_NEXTHOP],
-                transaction=transaction,
+    @staticmethod
+    def _route_pairs(routes):
+        return [
+            (
+                route[RouterMapper.REST_ROUTER_DESTINATION],
+                route[RouterMapper.REST_ROUTER_NEXTHOP],
             )
+            for route in routes or []
+        ]
+
+    def _add_routes_to_router(self, router_id, routes, transaction):
+        self.ovn_north.add_extra_routes(
+            router_id, self._route_pairs(routes), transaction=transaction
+        )
+
+    def _client_routes(self, lr):
+        """
+        The router's routes without the default route of its external
+        gateway, which is not one of the routes the client sets.
+        """
+        if lr.external_ids.get(RouterMapper.OVN_ROUTER_GATEWAY_PORT):
+            return ip_utils.without_gateway_routes(lr.static_routes)
+        return lr.static_routes
+
+    @ExtraRoutesMapper.validate_update
+    @ExtraRoutesMapper.map_from_rest
+    def add_extraroutes(self, router_id, routes):
+        """
+        Add routes to the router's routes (extraroute-atomic): a route it
+        has already is accepted, and a route to a destination it has via
+        another nexthop is added beside it. The routes are added in one
+        transaction, each only if missing when it commits, so concurrent
+        requests do not lose each other's routes.
+        """
+        lr = self.ovn_north.get_lr(lr_id=router_id)
+        validate.no_default_gateway_in_routes(
+            bool(lr.external_ids.get(RouterMapper.OVN_ROUTER_GATEWAY_PORT)),
+            routes,
+        )
+        if routes:
+            with self.tx_manager.transaction() as tx:
+                self._add_routes_to_router(router_id, routes, tx)
+        return self.get_router(router_id)
+
+    @ExtraRoutesMapper.validate_update
+    @ExtraRoutesMapper.map_from_rest
+    def remove_extraroutes(self, router_id, routes):
+        """
+        Remove the routes that match a route sent exactly, destination and
+        nexthop (extraroute-atomic); a route the router does not have is
+        accepted. The default route of the external gateway is not one of
+        the client's routes and stays.
+        """
+        lr = self.ovn_north.get_lr(lr_id=router_id)
+        client_routes = {
+            (route.ip_prefix, route.nexthop)
+            for route in self._client_routes(lr)
+        }
+        removed = [
+            pair
+            for pair in dict.fromkeys(self._route_pairs(routes))
+            if pair in client_routes
+        ]
+        if removed:
+            with self.tx_manager.transaction() as tx:
+                self.ovn_north.remove_extra_routes(
+                    router_id, removed, transaction=tx
+                )
+        return self.get_router(router_id)
 
     @RouterMapper.validate_add
     @RouterMapper.map_from_rest
@@ -231,27 +293,14 @@ class RoutersApi(NeutronApiBase):
             validate.no_default_gateway_in_routes(has_gateway, routes)
 
             added_routes, removed_routes = ip_utils.diff_routes(
-                routes,
-                (
-                    ip_utils.without_gateway_routes(lr.static_routes)
-                    if lr.external_ids.get(
-                        RouterMapper.OVN_ROUTER_GATEWAY_PORT
-                    )
-                    else lr.static_routes
-                ),
+                routes, self._client_routes(lr)
             )
-
-            for destination in removed_routes:
-                self.ovn_north.remove_static_route(
-                    lr, destination, transaction=tx
-                )
-            for destination in added_routes:
-                self.ovn_north.add_route(
-                    router_id,
-                    destination,
-                    added_routes[destination],
-                    transaction=tx,
-                )
+            self.ovn_north.remove_extra_routes(
+                router_id, removed_routes, transaction=tx
+            )
+            self.ovn_north.add_extra_routes(
+                router_id, added_routes, transaction=tx
+            )
 
         existing_gw_lsp_id = lr.external_ids.get(
             RouterMapper.OVN_ROUTER_GATEWAY_PORT

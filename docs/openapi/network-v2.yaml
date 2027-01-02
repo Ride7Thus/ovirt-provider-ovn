@@ -119,7 +119,7 @@ paths:
         required: true
         schema:
           type: string
-          examples: [extraroute]
+          examples: [extraroute, extraroute-atomic]
     get:
       tags: [general]
       operationId: showExtension
@@ -609,6 +609,72 @@ paths:
         '404':
           $ref: '#/components/responses/Error'
         '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /routers/{router_id}/add_extraroutes:
+    parameters:
+      - $ref: '#/components/parameters/RouterId'
+    put:
+      tags: [routers]
+      operationId: addExtraRoutes
+      summary: Add routes to a router (extraroute-atomic)
+      description: |
+        Adds the routes to the router's routes instead of replacing them,
+        in one transaction, so concurrent requests do not lose each other's
+        routes. A route the router has already is accepted; a route to a
+        destination the router has via another nexthop is added beside it
+        (ECMP). As in an update of `routes`, a router with an external
+        gateway can not get a default route (400). The answer is the router.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [router]
+              properties:
+                router:
+                  $ref: '#/components/schemas/ExtraRoutes'
+      responses:
+        '200':
+          $ref: '#/components/responses/Router'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /routers/{router_id}/remove_extraroutes:
+    parameters:
+      - $ref: '#/components/parameters/RouterId'
+    put:
+      tags: [routers]
+      operationId: removeExtraRoutes
+      summary: Remove routes from a router (extraroute-atomic)
+      description: |
+        Removes the router's routes that match a route sent exactly, its
+        destination and nexthop; a route the router does not have is
+        accepted. The default route of the external gateway is not one of
+        the routes and stays. The answer is the router.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [router]
+              properties:
+                router:
+                  $ref: '#/components/schemas/ExtraRoutes'
+      responses:
+        '200':
+          $ref: '#/components/responses/Router'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
@@ -1114,7 +1180,7 @@ components:
       properties:
         alias:
           type: string
-          examples: [extraroute]
+          examples: [extraroute, extraroute-atomic]
         name:
           type: string
           examples: [Neutron Extra Route]
@@ -1627,6 +1693,16 @@ components:
 
     RouterCreate:
       $ref: '#/components/schemas/RouterUpdate'
+
+    ExtraRoutes:
+      type: object
+      required: [routes]
+      additionalProperties: false
+      properties:
+        routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Route'
 
     RouterInterfaceAdd:
       type: object
