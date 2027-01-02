@@ -80,6 +80,22 @@ query was dropped and the meter stayed at zero packets. Whether a newer Open
 vSwitch applies a meter to a `controller` action with `pause` was not
 checked.
 
+**Guests with musl (Alpine) do not resolve IPv4-only names.** The AAAA query
+of a name that has only an A record goes to the real server, which answers
+NXDOMAIN for a name it does not know. musl sends A and AAAA together and
+takes NXDOMAIN on either as "no such name", so `ping web.<domain>` in Alpine
+fails with "bad address" while the A query is answered. glibc and
+systemd-resolved use the A answer. Seen on 2027-01-02 on the EL9 host of the
+oVirt stand (ovn-controller 24.03.6, OVN central 22.09, so no `ovn-owned`),
+where CoreDNS and systemd-resolved resolved the same names, with EDNS and
+over TCP. `ovn-owned` does not help either: it answers REFUSED, and musl,
+by its source (`res_msend.c`), ignores REFUSED and waits for its timeout
+(not tried). Only ovn-controller could fix this, by answering an empty
+NOERROR for a known name without a record of the asked type. Until then,
+guests with musl need a resolver in between that does so, for example
+CoreDNS with an empty answer for AAAA in the domain of the network (what
+ovirt-k8s-service does in its clusters), or IPv6 addresses for the names.
+
 ## Proposal
 
 The API is the one of Neutron (extension `dns-integration`), so clients and

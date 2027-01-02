@@ -115,9 +115,16 @@ Open:
   or the userspace datapath applies a meter to `controller(...,pause)`; if
   none does, say so in the README or drop the option. The rate of 1000 is
   still a guess.
-- Guests with glibc, systemd-resolved, musl and Windows, on every OVN
-  version hosts may have, are not tried; `ovn-owned` (OVN 24.03) is written
-  when the NB schema has it, which was checked only with unit tests.
+- Guests with musl (Alpine) do not resolve names that have only IPv4
+  addresses: the AAAA query goes to the real server, its NXDOMAIN makes musl
+  drop the A answer (`docs/specs/dns.md`). Needs an empty NOERROR for a
+  known name without a record of the asked type, which only ovn-controller
+  can give; to propose upstream. Whether musl waits for its timeout on the
+  REFUSED of `ovn-owned` is not tried.
+- glibc, systemd-resolved (through CoreDNS too) and musl were tried on
+  ovn-controller 24.03.6; Windows and other OVN versions are not;
+  `ovn-owned` (OVN 24.03) is written when the NB schema has it, which was
+  checked only with unit tests (OVN central of the stand is 22.09).
 - The engine: whether VM names are unique regardless of case and in the
   installation or only in a data center; the coVirt Engine sends the VM
   name as `dns_name` only when the extension is listed.

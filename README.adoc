@@ -258,7 +258,10 @@ only when every host of the networks with DNS has it. EL8 hosts can not:
 the newest OVN for EL8 is 22.12. Its ovn-controller corrupts the answer to a
 query with EDNS, and so does 22.09 of oVirt 4.5. On such hosts only guests
 that resolve without EDNS get names; guests with systemd-resolved, or `dig`,
-do not. While it is off the attributes are not shown and are ignored in
+do not. Guests with musl (Alpine) do not resolve names that have only
+IPv4 addresses (seen with ovn-controller 24.03): the AAAA query goes on to the DNS servers of
+the subnet, and their NXDOMAIN makes musl give up the name (see the spec).
+While it is off the attributes are not shown and are ignored in
 requests. Turning it off removes the records, DHCP domains and meters at the
 next start and keeps the names; turning it on again restores them. A load
 balancer has no DNS name attribute (as in Octavia): it is named by the
